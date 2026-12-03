@@ -140,7 +140,8 @@ const createYunhengFace=function faceFactory(){
      // Select the first plausible original skin sample outside the eye and hair.
      let best=-Infinity;for(let d=1;d<=8;d++){const yy=clamp(Math.round(y+dir*d),0,h-1),xx=clamp(Math.floor(x),0,w-1),i=(yy*w+xx)*4;
        if(g.hair.some(poly=>inside(xx+.5,yy+.5,poly)))continue;
-       const score=src[i]+src[i+1]*.6-src[i+2]*.35-d*3;if(src[i+3]>230&&score>best){best=score;out.set(src.subarray(i,i+4));}}
+       const R=src[i],G=src[i+1],B=src[i+2],warm=R-G>=3&&R-B>=4;
+       const score=(warm?80:0)+2*(R-B)+.6*(R-G)+R*.12-d*2;if(src[i+3]>230&&R>135&&score>best){best=score;out.set(src.subarray(i,i+4));}}
      if(best===-Infinity)sample(src,w,h,x-.5,clamp(y+dir*3,0,h-1),out,0);
    }
    for(let x=0;x<w;x++){
@@ -150,7 +151,7 @@ const createYunhengFace=function faceFactory(){
      for(let y=0;y<h;y++){
        const Y=y+.5,i=(y*w+x)*4,k=y*w+x,hair=g.hair.some(poly=>inside(X,Y,poly));
        if(hair){hairMask[k]=1;continue;}
-       const edge=Math.max(top-Y,Y-bottom,0),feather=1-smooth(edge/3.2);if(feather<=0)continue;
+       const edge=Math.max(top-Y,Y-bottom,0),margin=2.2*closure,feather=1-smooth(Math.max(0,edge-margin)/3.2);if(feather<=0)continue;
        // Interior eye pixels are only drawn within the shrinking aperture.
        // A closed eye has exactly zero ocular coverage, including highlights.
        const insideOpen=open>1e-5&&Y>=lo&&Y<=hi&&bottom-top>.25;
@@ -169,7 +170,7 @@ const createYunhengFace=function faceFactory(){
        const line=closure*smooth(1-Math.abs(Y-lo)/1.35);
        if(line>0){const lash=[91,68,99];for(let j=0;j<3;j++)color[j]=mix(color[j],lash[j],line);}
        const influence=insideOpen?Math.max(closure,Math.min(1,Math.hypot(dx,dy)/2)):closure;
-       const alpha=feather*influence;for(let j=0;j<3;j++)dst[i+j]=mix(src[i+j],color[j],alpha);
+       for(let j=0;j<3;j++)dst[i+j]=mix(src[i+j],color[j],influence);
        dst[i+3]=src[i+3]*feather;
      }
    }
