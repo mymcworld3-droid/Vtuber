@@ -38,7 +38,96 @@ const createYunhengMesh = function meshFactory(){
     const weight=(1-smooth((y-c.neckTop)/(c.neckBottom-c.neckTop)))*(1-smooth((Math.abs((x-c.cx)/c.rx)-1.05)/.65));
     return [dx*weight,dy*weight];
   }
+
+  // Hierarchical 2D bones with inverse-bind matrices and normalized skin weights.
+  // Coordinates are native artwork pixels. The same skeleton drives every LOD.
+  const identity=()=>[1,0,0,1,0,0];
+  function multiply(a,b){return [a[0]*b[0]+a[2]*b[1],a[1]*b[0]+a[3]*b[1],a[0]*b[2]+a[2]*b[3],a[1]*b[2]+a[3]*b[3],a[0]*b[4]+a[2]*b[5]+a[4],a[1]*b[4]+a[3]*b[5]+a[5]];}
+  const transform=(m,x,y)=>[m[0]*x+m[2]*y+m[4],m[1]*x+m[3]*y+m[5]];
+  const translate=(x,y)=>[1,0,0,1,x,y];
+  function local(x,y,a=0,sx=1,sy=1){const c=Math.cos(a),s=Math.sin(a);return [c*sx,s*sx,-s*sy,c*sy,x,y];}
+  const skeletonCache={};
+  function skeleton(view){
+    if(skeletonCache[view])return skeletonCache[view];
+    const c=profiles[view];if(!c)return [];
+    const full=view==='full',b=[];
+    function add(id,parent,x,y,rx=0,ry=0,group='head',z=0){b.push({id,parent,x,y,rx,ry,group,z});}
+    add('root',null,c.cx,full?155:500,0,0,'body');
+    add('torso','root',c.cx,full?95:465,0,0,'body');
+    add('neck','torso',c.cx,c.neckBottom,0,0,'head');
+    add('head','neck',c.cx,c.cy,c.rx,c.ry);
+    for(const [id,x,y,rx,ry,z] of regions[view])add(id,'head',x,y,rx,ry,'face',z);
+    const h=full?[[120,12,18,13],[100,20,10,14],[98,34,8,12],[141,20,10,14],[144,34,8,12],[138,40,5,12],[138,55,5,10]]:[[350,90,150,90],[155,135,55,95],[150,255,55,70],[505,125,60,85],[530,230,60,70],[483,292,19,42],[485,380,18,65]];
+    const ids=['hairRoot','hairL1','hairL2','hairR1','hairR2','earring1','earring2'],parents=['head','hairRoot','hairL1','hairRoot','hairR1','head','earring1'];
+    h.forEach(([x,y,rx,ry],i)=>add(ids[i],parents[i],x,y,rx,ry,'hair'));
+    const body=full?[[81,83,35,48],[65,153,27,50],[155,83,35,48],[176,153,27,50],[93,160,53,90],[48,275,45,100],[146,160,53,90],[185,275,45,100],[94,164,24,105],[87,426,25,45],[146,164,24,105],[149,425,25,45]]:[[170,457,120,85],[90,585,100,90],[515,457,110,85],[610,585,100,90],[240,510,80,70],[220,610,80,70],[480,510,80,70],[515,610,80,70]];
+    const bi=['sleeveL','armL','sleeveR','armR','tailL1','tailL2','tailR1','tailR2','legL','bootL','legR','bootR'],bp=['torso','sleeveL','torso','sleeveR','torso','tailL1','torso','tailR1','root','legL','root','legR'];
+    body.forEach(([x,y,rx,ry],i)=>add(bi[i],bp[i],x,y,rx,ry,'body'));
+    skeletonCache[view]=b;return b;
+  }
+  function boneMatrices(view,p={},motion={}){motion=motion||{};
+    const c=profiles[view],bones=skeleton(view),world={},skin={},joints={};if(!c)return {world,skin,joints};
+    const pose=normalize(p),a=interpolate('yaw',pose.yaw),b=interpolate('pitch',pose.pitch),r=pose.roll*c.tilt;
+    const q=k=>unit(motion[k]||0);
+    for(const bone of bones){
+      const parent=bones.find(v=>v.id===bone.parent),x=bone.x-(parent?.x||0),y=bone.y-(parent?.y||0);
+      let dx=0,dy=0,angle=0,sx=1,sy=1;
+      if(bone.id==='head'){dx=pose.yaw*c.shift*1.04;dy=pose.pitch*c.shift*.88;angle=r;sx=1-.105*pose.yaw**2;sy=1-.07*pose.pitch**2;}
+      if(bone.group==='face'){
+        const u=(bone.x-c.cx)/c.rx,v=(bone.y-c.cy)/c.ry,z=bone.z-.24;
+        dx=c.rx*(.40*z*Math.sin(a)-.075*pose.yaw*u*u+.035*pose.pitch*u*v);
+        dy=c.rx*(.32*z*Math.sin(b)+.045*pose.yaw*u*v-.025*pose.pitch*v*v);
+        sx=1-.075*pose.yaw*u;sy=1-.045*pose.pitch*v;
+      }
+      if(bone.group==='hair'){
+        const channel={hairRoot:'hair',hairL1:'strandL',hairL2:'strandL',hairR1:'strandR',hairR2:'strandR',earring1:'earring',earring2:'earring'}[bone.id];
+        angle=q(channel)*(bone.id.endsWith('2')?.09:.055);
+        if(bone.id==='hairRoot')dx=q('hair')*c.rx*.015;
+      }
+      if(bone.group==='body'){
+        const channel={sleeveL:'sleeveL',armL:'sleeveL',sleeveR:'sleeveR',armR:'sleeveR',tailL1:'tailL',tailL2:'tailL',tailR1:'tailR',tailR2:'tailR'}[bone.id];
+        if(channel)angle=q(channel)*(bone.id.endsWith('2')?.025:.045);
+      }
+      const M=multiply(parent?world[parent.id]:identity(),local(x+dx,y+dy,angle,sx,sy));
+      world[bone.id]=M;skin[bone.id]=multiply(M,translate(-bone.x,-bone.y));joints[bone.id]=transform(M,0,0);
+    }
+    return {world,skin,joints};
+  }
+  function skinWeights(view,x,y,group,materialDepth){
+    const c=profiles[view],bones=skeleton(view),out={};
+    if(!c)return {root:1};
+    const gauss=b=>Math.exp(-1.8*((x-b.x)/b.rx)**2-1.8*((y-b.y)/b.ry)**2);
+    if(group==='head'){
+      const neck=1-smooth((y-c.neckTop)/(c.neckBottom-c.neckTop));
+      const mask=materialDepth?materialDepth(x,y):null;
+      out.neck=1-neck;out.head=.7;
+      for(const b of bones){
+        if(b.group==='face')out[b.id]=gauss(b)*(mask?1-.7*(mask.front+mask.rear):1)*1.8;
+        if(b.group==='hair')out[b.id]=gauss(b)*(mask&&b.id.startsWith('hair')?.18+.82*(mask.front+mask.rear):1)*.9;
+      }
+      const sum=Object.entries(out).filter(([k])=>k!=='neck').reduce((a,[,v])=>a+v,0);
+      for(const k of Object.keys(out))if(k!=='neck')out[k]*=neck/sum;
+    }else{
+      const full=view==='full',gate=full?smooth((y-65)/25):smooth((y-445)/55);
+      out.root=1;
+      for(const b of bones)if(b.group==='body'&&b.rx&&b.ry)out[b.id]=gauss(b)*2.3*gate;
+      const sum=Object.values(out).reduce((a,v)=>a+v,0);for(const k of Object.keys(out))out[k]/=sum;
+    }
+    return out;
+  }
+  function skinPoint(view,x,y,group,matrices,materialDepth){
+    const weights=skinWeights(view,x,y,group,materialDepth);let X=0,Y=0;
+    for(const [id,w] of Object.entries(weights)){const p=transform(matrices.skin[id]||identity(),x,y);X+=p[0]*w;Y+=p[1]*w;}
+    return [X,Y];
+  }
+  function bonePoint(x,y,p,c,matrices){
+    const q=c.rx/profiles[c.view].rx,X=x/q,Y=y/q;
+    const z=skinPoint(c.view,X,Y,'head',matrices||boneMatrices(c.view,p,c.boneMotion),c.materialDepth);
+    return [z[0]*q,z[1]*q];
+  }
+  function bodyOffset(view,motion){const matrices=boneMatrices(view,{},motion);return (x,y)=>{const p=skinPoint(view,x,y,'body',matrices),lim=view==='portrait'?8:3.1;return [clamp(p[0]-x,-lim,lim),clamp(p[1]-y,-lim*.45,lim*.45)];};}
   function point(x,y,p,c){
+    if(c.view&&profiles[c.view])return bonePoint(x,y,p,c,c.boneMatrices);
     const u=(x-c.cx)/c.rx,v=(y-c.cy)/c.ry;
     const depth=Math.exp(-1.55*u*u-.8*v*v);
     const weight=1-smooth((y-c.neckTop)/(c.neckBottom-c.neckTop));
@@ -55,9 +144,9 @@ const createYunhengMesh = function meshFactory(){
     for(let j=0;j<c.rows;j++)for(let i=0;i<c.cols;i++){const a=j*(c.cols+1)+i,b=a+1,d=a+c.cols+1,e=d+1;triangles.push([a,b,e],[a,e,d]);}
     const minArea=w*h/c.cols/c.rows*.22;
     for(let attempt=0;attempt<14;attempt++){
-      const vertices=[];
+      const vertices=[],profile=c.view?{...c,boneMatrices:boneMatrices(c.view,p,c.boneMotion)}:c;
       for(let j=0;j<=c.rows;j++)for(let i=0;i<=c.cols;i++){
-        const x=i*w/c.cols,y=j*h/c.rows,q=point(x-c.pad,y-c.pad,p,c);
+        const x=i*w/c.cols,y=j*h/c.rows,q=point(x-c.pad,y-c.pad,p,profile);
         const d=c.extraOffset?c.extraOffset(x-c.pad,y-c.pad):[0,0];vertices.push({x,y,X:q[0]+c.pad+d[0]*factor,Y:q[1]+c.pad+d[1]*factor});
       }
       if(triangles.every(ids=>area(...ids.map(i=>vertices[i]))>=minArea))return {vertices,triangles,factor,pose:p};
@@ -109,6 +198,6 @@ const createYunhengMesh = function meshFactory(){
     }
     return out;
   }
-  return {profiles,regions,keys,angles,interpolate,regionalDepth,regionalOffset,materialField,normalize,isNeutral,point,makeGrid,area,warp,underpaint};
+  return {profiles,regions,keys,angles,interpolate,regionalDepth,regionalOffset,materialField,normalize,isNeutral,point,makeGrid,area,warp,underpaint,skeleton,boneMatrices,skinWeights,skinPoint,bodyOffset};
 };
 if(typeof module!=='undefined'&&module.exports)module.exports=createYunhengMesh();else window.YunhengMesh=createYunhengMesh();

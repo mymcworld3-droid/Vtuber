@@ -1,7 +1,7 @@
-name: Stage 13 voice acceptance
+name: Skeletal rig acceptance
 on:
   push:
-    branches: [main, 'phase9/**', 'phase10/**', 'phase11/**', 'phase12/**', 'phase13/**']
+    branches: [main, 'phase9/**', 'phase10/**', 'phase11/**', 'phase12/**', 'phase13/**', 'phase14/**']
   pull_request:
   workflow_dispatch:
 permissions:

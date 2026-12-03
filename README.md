@@ -113,3 +113,7 @@ CI 每個 Chromium/WebKit 工作另執行 `python tests/visual_regression.py chr
 驗收差異：首輪 Chromium 即時 Web Audio 合成串流成功，Linux headless WebKit 麥克風啟用逾時，未能判定實體 Safari 是否同樣發生。增加音訊引擎啟動逾時回報；WebKit 驗收改為真實 OfflineAudioContext 合成 PCM、DFT 與聲學核心分類，並以合成捕捉介面驗證控制台、停止及 OBS 數值同步。Chromium 繼續使用真實即時 Web Audio MediaStream。兩者均執行實際瀏覽器渲染與動畫測試。WebKit 即時音訊仍需實機驗收。
 
 麥克風相容性：只要求瀏覽器宣告支援的音訊 constraints；若裝置拒絕進階條件，回退至基本 audio:true（不重試使用者拒絕權限）。WebKit 測試夾具以明確屬性覆寫擷取介面，避免誤呼叫 Linux 原生麥克風。
+
+## 骨骼綁定改造
+
+自製雲珩引擎改用階層式 2D 骨骼、局部仿射矩陣、父子矩陣傳遞、逆綁定矩陣及線性蒙皮權重。半身 31 骨、全身 35 骨；根、身體、頸、頭、五官控制、兩段左右髮束、兩段耳飾、袖臂、兩段袍襬及全身腿靴。頭部以骨骼驅動共享三角網格，原本的臉部材質與防翻折取樣仍使用；髮絲依既有遮罩權重混合，身體次級物理改以骨骼蒙皮位移。腿靴為固定綁定點，未加入獨立走路／手部追蹤。控制台對位區可開啟骨骼顯示，僅預覽、不同步 OBS。這不是完整 3D 模型或 Cubism Editor 專案；遮住的原畫仍需補繪，沒有獨立骨骼權重編輯器。CI 產出骨骼疊圖及座標 JSON。

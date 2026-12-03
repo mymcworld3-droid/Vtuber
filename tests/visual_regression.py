@@ -187,6 +187,26 @@ try:
         sequence[0].save(OUT/"vowel-transition.gif",save_all=True,append_images=sequence[1:],duration=70,loop=0,disposal=2)
         assert difference(sequence[0],sequence[10])>20
         print("PASS phase 13: five distinct vowel screenshots, 25 coarticulation frames")
+        # Production skinning and preview-only bone overlay.
+        info=page.evaluate("""() => {
+          const R=YunhengRig,M=YunhengMesh,out={};
+          for(const view of ['portrait','full']){
+            const bones=R.getSkeleton(view),rest=R.getBonePose(view,{}),moved=R.getBonePose(view,{yaw:.8,pitch:.4,roll:.4},{hair:.2,strandL:.3,tailL:.3});
+            out[view]={bones,rest,moved};
+            if(bones.length<30||rest.head[0]===moved.head[0])throw Error('bones not moving');
+          }return out;
+        }""")
+        (OUT/"bone-skeleton.json").write_text(json.dumps(info,indent=2),encoding="utf-8")
+        for view in ['portrait','full']:
+            pose={"yaw":.6,"pitch":.35,"roll":.3,"jaw":.45}
+            plain=render(view,pose)
+            page.evaluate("YunhengRig.setShowBones(true)")
+            overlay=render(view,pose)
+            overlay.save(OUT/(view+"-bones.png"))
+            page.evaluate("YunhengRig.setShowBones(false)")
+            assert difference(plain,overlay)>100,"bone overlay missing"
+            assert difference(plain,render(view,pose))==0,"preview overlay leaked"
+        print("PASS skeletal rig: 31/35 bones, visible overlay and clean output")
         assert not errors,errors
         browser.close()
         print(f"PASS {kind}: 12 real screenshots, 15 animated frames, independent local features, alpha and facial region checks")
