@@ -6,7 +6,7 @@
   const views = data.views;
   let view = 'portrait', ready = false, failed = false, selected = '', guides = false;
   const edits = { portrait: {}, full: {} };
-  const neutral = {}, surfaces = {}, mesh = window.YunhengMesh, face=window.YunhengFace;let qualityMode='auto', revision=0;const physics=window.YunhengPhysics,sim=physics.create();let physicsOptions={enabled:true,amount:1,wind:.15,breath:true};
+  const neutral = {}, surfaces = {}, materialLayers={}, mesh = window.YunhengMesh, face=window.YunhengFace;let qualityMode='auto', revision=0;const physics=window.YunhengPhysics,sim=physics.create();let physicsOptions={enabled:true,amount:1,wind:.15,breath:true};
   const makeCanvas=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c;};
   const getEdit = id => edits[view][id] || { x: 0, y: 0, visible: true };
   const setEdit = (id, value) => { edits[view][id] = { ...getEdit(id), ...value };revision++; };
@@ -14,6 +14,29 @@
   function drawPart(ctx, p, edit={x:0,y:0,visible:true}) {
     if (!edit.visible) return;
     ctx.drawImage(atlas, ...p.rect, p.x+edit.x, p.y+edit.y, p.w,p.h);
+  }
+  function partition(source,labels,choose){
+    const w=source.width,h=source.height,src=source.getContext('2d').getImageData(0,0,w,h).data;
+    const result={},pixels={};for(const name of labels)pixels[name]=new Uint8ClampedArray(src.length);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;if(src[i+3])pixels[choose(x,y,src,i)].set(src.subarray(i,i+4),i);}
+    for(const name of labels){const c=makeCanvas(w,h),ctx=c.getContext('2d'),im=ctx.createImageData(w,h);im.data.set(pixels[name]);ctx.putImageData(im,0,0);result[name]=c;}
+    return result;
+  }
+  function buildMaterials(name,rig,head,body){
+    const portrait=name==='portrait';
+    const hair=partition(head,['faceAndAccessories','hairFront','hairRearVisible'],(x,y,p,i)=>{
+      // Silver-violet hair, excluding the purple iris and gold accessories.
+      const R=p[i],G=p[i+1],B=p[i+2],hairColor=B>=R-3&&B>G+5&&R>65;
+      const region=portrait?(y<210||(x<220&&y<335)||(x>426&&y<348)||(x>=220&&x<=355&&y<270)):(y<29||x<108&&y<45||x>134&&y<45);
+      if(!region||!hairColor)return 'faceAndAccessories';
+      return portrait?(x<175||x>507||y<75?'hairRearVisible':'hairFront'):(x<104||x>139||y<10?'hairRearVisible':'hairFront');
+    });
+    const clothing=partition(body,['garmentCore','garmentLeft','garmentRight','garmentHemLeft','garmentHemRight'],(x,y)=>{
+      if(!portrait&&y>163&&x<70)return 'garmentHemLeft';
+      if(!portrait&&y>163&&x>160)return 'garmentHemRight';
+      if(x<(portrait?205:91))return 'garmentLeft';if(x>(portrait?505:149))return 'garmentRight';return 'garmentCore';
+    });
+    return {...hair,...clothing};
   }
   atlas.onload = () => {
     try {
@@ -28,6 +51,7 @@
         const b=makeCanvas(rig.width,rig.height), h=makeCanvas(rig.width,rig.height);
         const bc=b.getContext('2d'),hc=h.getContext('2d');
         for(const p of rig.layers)drawPart(p.group==='head'?hc:bc,p);
+        materialLayers[name]=buildMaterials(name,rig,h,b);
         const uc=under.getContext('2d'),image=uc.createImageData(rig.width,rig.height);
         image.data.set(mesh.underpaint(bc.getImageData(0,0,b.width,b.height).data,hc.getImageData(0,0,h.width,h.height).data,b.width,b.height,profile));
         uc.putImageData(image,0,0);
@@ -119,7 +143,7 @@
     if(guides){const p=rig.layers.find(p=>p.id===selected&&p.group==='head');if(p)outline(ctx,p,getEdit(p.id),scale);}
     ctx.restore();return true;
   }
-  const api={render,views,get ready(){return ready;},get failed(){return failed;},get view(){return view;},getNeutral:name=>neutral[name],getEdit,setEdit,setView:name=>{if(views[name]&&view!==name){view=name;sim.reset();revision++;}},setGuides:value=>{guides=!!value;sim.reset();revision++;},setSelected:id=>{selected=id;},setPhysics:o=>{physicsOptions={...physicsOptions,...o};sim.reset();revision++;},resetPhysics:()=>{sim.reset();revision++;},setQuality:value=>{if(['auto','high','low'].includes(value)){qualityMode=value;revision++;for(const s of Object.values(surfaces)){s.avg=0;s.slow=false;s.cache=null;}}},reset:()=>{edits[view]={};revision++;},exportConfig:()=>({version:2,offsets:JSON.parse(JSON.stringify(edits))})};
+  const api={render,views,get ready(){return ready;},get failed(){return failed;},get view(){return view;},getNeutral:name=>neutral[name],getMaterialLayers:name=>materialLayers[name]||{},getEdit,setEdit,setView:name=>{if(views[name]&&view!==name){view=name;sim.reset();revision++;}},setGuides:value=>{guides=!!value;sim.reset();revision++;},setSelected:id=>{selected=id;},setPhysics:o=>{physicsOptions={...physicsOptions,...o};sim.reset();revision++;},resetPhysics:()=>{sim.reset();revision++;},setQuality:value=>{if(['auto','high','low'].includes(value)){qualityMode=value;revision++;for(const s of Object.values(surfaces)){s.avg=0;s.slow=false;s.cache=null;}}},reset:()=>{edits[view]={};revision++;},exportConfig:()=>({version:2,offsets:JSON.parse(JSON.stringify(edits))})};
   window.YunhengRig=api;
   document.addEventListener('DOMContentLoaded',()=>{
     const $=id=>document.getElementById(id),select=$('rigView'),part=$('rigPart'),x=$('rigX'),y=$('rigY'),visible=$('rigVisible'),status=$('rigStatus');

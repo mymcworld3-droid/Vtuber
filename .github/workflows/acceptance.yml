@@ -1,7 +1,7 @@
-name: Stage 10 visual acceptance
+name: Stage 11 layered model acceptance
 on:
   push:
-    branches: [main, 'phase9/**', 'phase10/**']
+    branches: [main, 'phase9/**', 'phase10/**', 'phase11/**']
   pull_request:
   workflow_dispatch:
 permissions:

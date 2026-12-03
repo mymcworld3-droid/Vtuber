@@ -96,10 +96,38 @@ const createYunhengFace=function faceFactory(){
    }
    return dst;
  }
+
+ function inside(x,y,poly){let hit=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])hit=!hit;}return hit;}
+ const eyeGeometry={
+  portraitR:{ap:[[16,22],[22,16],[33,15],[48,16],[59,21],[58,28],[53,33],[39,36],[28,34],[20,30]],iris:[46,24,13,16],pupil:[48,23,4.3,7],hair:[[[0,0],[8,0],[10,16],[13,22],[12,35],[18,45],[0,45]],[[58,0],[66,0],[76,17],[76,45],[66,45],[64,30],[60,19]],[[17,0],[22,0],[24,12],[27,16],[21,16],[18,10]]]},
+  portraitL:{ap:[[16,24],[25,18],[36,15],[53,15],[67,19],[72,23],[66,29],[55,33],[39,34],[26,32]],iris:[46,23,15,16],pupil:[46,21,4.6,7],hair:[[[59,0],[65,0],[69,11],[79,21],[74,24],[67,17],[62,10]],[[0,0],[10,0],[5,16],[0,23]],[[83,0],[86,0],[86,46],[77,46],[80,30],[82,20]]]},
+  fullR:{ap:[[2,5],[4,3],[9,3],[11,5],[9,7],[5,8]],iris:[7.5,5,2.5,3.2],pupil:[7.7,4.5,.85,1.2],hair:[]},
+  fullL:{ap:[[2,5],[4,3],[10,3],[12,5],[10,7],[5,7]],iris:[7,5,2.6,3.2],pupil:[7,4.4,.85,1.2],hair:[]}
+ };
+ function eyeLayers(src,w,h,g){
+  const layers=Object.fromEntries(['sclera','iris','pupil','upperLid','lowerLid','hairOccluder','skin'].map(k=>[k,new Uint8ClampedArray(src.length)]));
+  const [cx,cy,rx,ry]=g.iris,[px,py,prx,pry]=g.pupil;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const i=(y*w+x)*4,X=x+.5,Y=y+.5;
+   const hair=g.hair.some(p=>inside(X,Y,p)),ap=inside(X,Y,g.ap);
+   const iris=((X-cx)/rx)**2+((Y-cy)/ry)**2<=1;
+   const pupil=((X-px)/prx)**2+((Y-py)/pry)**2<=1;
+   const k=hair?'hairOccluder':ap?(iris?(pupil?'pupil':'iris'):'sclera'):(Y<cy?'upperLid':'lowerLid');
+   layers[k].set(src.subarray(i,i+4),i);
+   // Reconstruct hidden sclera under iris from original whites and a soft shadow.
+   // This is a bounded local approximation; not a hand-painted hidden eye.
+   if(ap&&!hair){
+    const shade=1-.19*Math.max(0,1-(Y-g.ap[1][1])/Math.max(1,ry));
+    const j=i;layers.skin[j]=Math.round(250*shade);layers.skin[j+1]=Math.round(238*shade);layers.skin[j+2]=Math.round(247*shade);layers.skin[j+3]=src[i+3];
+   }
+  }
+  return layers;
+ }
+ function splitPatch(src,w,h,split){const a=new Uint8ClampedArray(src.length),b=new Uint8ClampedArray(src.length);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;(split(x,y)?a:b).set(src.subarray(i,i+4),i);}return [a,b];}
  function quality(mode,slow){return mode==='high'?1:mode==='low'?.5:slow?.5:.75;}
  function scaledProfile(c,q){const n={...c};for(const k of ['cx','cy','rx','ry','neckTop','neckBottom','shift','pad','radius'])n[k]=c[k]*q;n.cols=Math.max(8,Math.round(c.cols*q));n.rows=Math.max(8,Math.round(c.rows*q));return n;}
  const signature=(state,extra)=>extra+'|'+['yaw','pitch','roll',...keys].map(k=>Math.round((state[k]||0)*100)).join(',');
- return {keys,signed,zero,tracking,blend,preset,step,inverse,patch,eyeInverse,refinedPatch,mouthShape,quality,scaledProfile,signature};
+ return {keys,signed,zero,tracking,blend,preset,step,inverse,patch,eyeInverse,refinedPatch,eyeGeometry,eyeLayers,splitPatch,mouthShape,quality,scaledProfile,signature};
 };
 const createYunhengFaceRenderer=function rendererFactory(F){
  const profiles={
@@ -109,23 +137,40 @@ const createYunhengFaceRenderer=function rendererFactory(F){
  profiles.fallback=profiles.portrait;const sets={};
  function create(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c;}
  function make(source,p){const c=create(p.w,p.h),ctx=c.getContext('2d',{willReadFrequently:true});ctx.translate(p.w/2,p.h/2);ctx.rotate(-p.a);ctx.translate(-p.x,-p.y);ctx.drawImage(source,0,0);const out=create(p.w,p.h),o=out.getContext('2d');return {...p,src:ctx.getImageData(0,0,p.w,p.h).data,out,o,image:o.createImageData(p.w,p.h),key:''};}
- function init(view,source){const p=profiles[view];if(!p||!source)return;const m=make(source,p.mouth);F.refinedPatch(m.src,m.image.data,m.w,m.h,{kind:'mouth'});m.o.putImageData(m.image,0,0);sets[view]={eyes:p.eyes.map(v=>make(source,v)),brows:p.brows.map(v=>make(source,v)),mouth:m};}
- function part(ctx,p,params){const values=Object.values(params).filter(v=>typeof v==='number');if(values.every(v=>Math.abs(v)<.01))return;const key=JSON.stringify(params);if(key!==p.key){F.refinedPatch(p.src,p.image.data,p.w,p.h,params);p.o.putImageData(p.image,0,0);p.key=key;}ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.drawImage(p.out,-p.w/2,-p.h/2);ctx.restore();}
+ function texture(w,h,pixels){const c=create(w,h),x=c.getContext('2d'),im=x.createImageData(w,h);im.data.set(pixels);x.putImageData(im,0,0);return c;}
+ function eye(source,p,view){const e=make(source,p),g=F.eyeGeometry[(view==='full'?'full':'portrait')+p.side],layers=F.eyeLayers(e.src,e.w,e.h,g);
+   e.geometry=g;e.layers=Object.fromEntries(Object.entries(layers).map(([k,v])=>[k,texture(e.w,e.h,v)]));e.gaze=create(e.w,e.h);e.gazeCtx=e.gaze.getContext('2d');return e;}
+ function init(view,source){const p=profiles[view];if(!p||!source)return;const m=make(source,p.mouth);F.refinedPatch(m.src,m.image.data,m.w,m.h,{kind:'mouth'});m.o.putImageData(m.image,0,0);sets[view]={eyes:p.eyes.map(v=>eye(source,v,view)),brows:p.brows.map(v=>make(source,v)),mouth:m};}
+ function gaze(p,params){
+   const c=p.gazeCtx,g=p.geometry,l=p.layers,blink=Math.max(0,Math.min(1,params.blink||0));
+   const strength=(1-blink)**2,dx=(params.x||0)*p.w*.075,dy=(params.y||0)*p.h*.075;
+   c.clearRect(0,0,p.w,p.h);c.save();c.beginPath();g.ap.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.closePath();c.clip();
+   c.drawImage(l.skin,0,0);c.drawImage(l.sclera,0,0);
+   c.drawImage(l.iris,dx,dy);c.drawImage(l.pupil,dx,dy);c.restore();
+   c.drawImage(l.hairOccluder,0,0);
+   return strength;
+ }
+ function part(ctx,p,params){const values=Object.values(params).filter(v=>typeof v==='number');if(values.every(v=>Math.abs(v)<.01))return;const key=JSON.stringify(params);if(key!==p.key){F.refinedPatch(p.src,p.image.data,p.w,p.h,p.geometry?{...params,x:0,y:0}:params);p.o.putImageData(p.image,0,0);if(p.geometry){p.o.drawImage(p.layers.hairOccluder,0,0);if(Math.abs(params.x)+Math.abs(params.y)>.015){const a=gaze(p,params);p.o.save();p.o.globalAlpha=a*Math.min(1,Math.hypot(params.x,params.y)*1.5);p.o.drawImage(p.gaze,0,0);p.o.restore();}}p.key=key;}ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.drawImage(p.out,-p.w/2,-p.h/2);ctx.restore();}
  function mouth(ctx,view,s){
    const m=F.mouthShape(s),p=sets[view].mouth;if(m.alpha<.015)return;
    const jaw=Math.max(0,Math.min(1,s.jaw||0)),round=Math.max(0,Math.min(1,s.round||0));
    const w=Math.min(31,m.width*.91),h=Math.min(15,1.4+jaw*13+round*3),left=m.left*.55,right=m.right*.55;
-   // Replace the closed lip first; never draw a second mouth on top of it.
-   ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.globalAlpha*=m.alpha;ctx.drawImage(p.out,-p.w/2,-p.h/2);ctx.scale(p.q,p.q);
-   ctx.beginPath();ctx.moveTo(-w,-left);ctx.quadraticCurveTo(0,-h*.22,w,-right);
-   if(jaw<.10&&round<.15){ctx.strokeStyle='#69404a';ctx.lineWidth=1.6;ctx.lineCap='round';ctx.stroke();ctx.restore();return;}
-   ctx.quadraticCurveTo(w*.62,h*.72,0,h);ctx.quadraticCurveTo(-w*.62,h*.72,-w,-left);ctx.closePath();
-   ctx.fillStyle='#603641';ctx.fill();ctx.strokeStyle='#8e555d';ctx.lineWidth=.85;ctx.stroke();
-   if(h>5.5){ctx.clip();if(jaw>.25&&round<.65){ctx.fillStyle='#f5e8e1';ctx.beginPath();ctx.ellipse(0,-.25,w*.76,Math.min(3.2,h*.24),0,0,Math.PI*2);ctx.fill();}
-     ctx.fillStyle='#b96979';ctx.beginPath();ctx.ellipse(0,h*.98,w*.48,h*.34,0,0,Math.PI*2);ctx.fill();}
-   ctx.restore();
+   if(!p.layers)p.layers=Object.fromEntries(['upperLip','lowerLip','cavity','teeth','tongue'].map(k=>[k,create(p.w*2,p.h*2)]));
+   function shape(c){c.beginPath();c.moveTo(-w,-left);c.quadraticCurveTo(0,-h*.22,w,-right);c.quadraticCurveTo(w*.62,h*.72,0,h);c.quadraticCurveTo(-w*.62,h*.72,-w,-left);c.closePath();}
+   const closed=jaw<.10&&round<.15;
+   for(const [name,layer] of Object.entries(p.layers)){const c=layer.getContext('2d');c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,layer.width,layer.height);c.save();c.translate(layer.width/2,layer.height/2);c.scale(2*p.q,2*p.q);
+     if(name==='upperLip'){c.beginPath();c.moveTo(-w,-left);c.quadraticCurveTo(0,-h*.22,w,-right);c.strokeStyle=closed?'#69404a':'#8e555d';c.lineWidth=closed?1.6:.85;c.lineCap='round';c.stroke();}
+     else if(!closed){
+       if(name==='cavity'){shape(c);c.fillStyle='#603641';c.fill();}
+       if(name==='lowerLip'){c.beginPath();c.moveTo(w,-right);c.quadraticCurveTo(w*.62,h*.72,0,h);c.quadraticCurveTo(-w*.62,h*.72,-w,-left);c.strokeStyle='#8e555d';c.lineWidth=.85;c.stroke();}
+       if(h>5.5&&(name==='teeth'||name==='tongue')){shape(c);c.clip();if(name==='teeth'&&jaw>.25&&round<.65){c.fillStyle='#f5e8e1';c.beginPath();c.ellipse(0,-.25,w*.76,Math.min(3.2,h*.24),0,0,Math.PI*2);c.fill();}if(name==='tongue'){c.fillStyle='#b96979';c.beginPath();c.ellipse(0,h*.98,w*.48,h*.34,0,0,Math.PI*2);c.fill();}}
+     }c.restore();
+   }
+   ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.globalAlpha*=m.alpha;ctx.drawImage(p.out,-p.w/2,-p.h/2);
+   for(const name of ['cavity','teeth','tongue','upperLip','lowerLip'])ctx.drawImage(p.layers[name],-p.w/2,-p.h/2,p.w,p.h);ctx.restore();
  }
  function draw(view,ctx,s){const set=sets[view];if(!set)return;for(const p of set.brows)part(ctx,p,{kind:'brow',brow:s['brow'+p.side]||0});for(const p of set.eyes)part(ctx,p,{kind:'eye',blink:s['blink'+p.side]||0,x:s['gazeX'+p.side]||0,y:s['gazeY'+p.side]||0});mouth(ctx,view,s);}
- return {init,draw};
+ function getLayers(view){const s=sets[view];if(!s)return {};const out={};for(const p of s.eyes)for(const [k,c] of Object.entries(p.layers))out['eye'+p.side+'_'+k]=c;for(const p of s.brows)out['brow'+p.side]=texture(p.w,p.h,p.src);out.mouth_skin=s.mouth.out;for(const [k,c] of Object.entries(s.mouth.layers||{}))out['mouth_'+k]=c;return out;}
+ return {init,draw,getLayers};
 };
 if(typeof module!=='undefined'&&module.exports)module.exports=createYunhengFace();else{window.YunhengFace=createYunhengFace();window.YunhengFaceRenderer=createYunhengFaceRenderer(window.YunhengFace);}

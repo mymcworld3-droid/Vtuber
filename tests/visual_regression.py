@@ -77,6 +77,37 @@ try:
             crop=im.crop((178,175,465,438));crop.thumbnail((224,198))
             x=(i%3)*224;y=(i//3)*218;sheet.paste(crop,(x+(224-crop.width)//2,y),crop)
             draw.text((x+8,y+200),name,fill="white")
+        # Export actual independent texture surfaces with their native alpha.
+        local({"jaw":.85,"smile":.35})
+        layers=page.evaluate("""() => {
+          const out={};for(const view of ['portrait','full']){
+            const r=YunhengRig.getMaterialLayers(view),f=YunhengFaceRenderer.getLayers(view);
+            for(const [key,c] of Object.entries({...r,...f}))out[view+'_'+key]=c.toDataURL();
+          }return out;
+        }""")
+        required=['eyeL_sclera','eyeL_iris','eyeL_pupil','eyeL_upperLid','eyeL_lowerLid','eyeR_sclera','eyeR_iris','eyeR_pupil','browL','browR','mouth_upperLip','mouth_lowerLip','mouth_cavity','mouth_teeth','mouth_tongue','hairFront','hairRearVisible','garmentCore','garmentLeft','garmentRight']
+        parts=OUT/"parts"
+        parts.mkdir(exist_ok=True)
+        for key in required:
+            assert "portrait_"+key in layers,key
+        for key,data in layers.items():
+            im=Image.open(io.BytesIO(base64.b64decode(data.split(",")[1]))).convert("RGBA")
+            im.save(parts/(key+".png"))
+            if key.startswith("portrait_") and key[9:] in required:
+                assert im.getchannel("A").getbbox() is not None,key+" empty"
+        # The visible source parts are a lossless, nonoverlapping partition.
+        exact=page.evaluate("""() => {
+          const R=YunhengRig;
+          for(const view of ['portrait','full']){
+            const n=R.getNeutral(view),m=R.getMaterialLayers(view),c=document.createElement('canvas');c.width=n.width;c.height=n.height;const x=c.getContext('2d');
+            for(const key of ['garmentCore','garmentLeft','garmentRight','garmentHemLeft','garmentHemRight','faceAndAccessories','hairFront','hairRearVisible'])x.drawImage(m[key],0,0);
+            const a=n.getContext('2d').getImageData(0,0,n.width,n.height).data,b=x.getImageData(0,0,n.width,n.height).data;
+            let count=0;for(let i=0;i<a.length;i+=4)if(Math.abs(a[i+3]-b[i+3])>2||a[i+3]>240&&Math.max(...[0,1,2].map(k=>Math.abs(a[i+k]-b[i+k])))>3)count++;
+            if(count>10)return {view,count};
+          }return true;
+        }""")
+        assert exact is True,exact
+        print("PASS layered native textures: "+str(len(layers))+" exported surfaces")
         sheet.save(OUT/"contact-sheet.png")
         # A compact actual screenshot montage in CI logs, to allow inspection.
         preview=sheet.resize((480,623));buf=io.BytesIO();preview.save(buf,format="JPEG",quality=72)
