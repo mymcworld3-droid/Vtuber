@@ -32,7 +32,7 @@
         image.data.set(mesh.underpaint(bc.getImageData(0,0,b.width,b.height).data,hc.getImageData(0,0,h.width,h.height).data,b.width,b.height,profile));
         uc.putImageData(image,0,0);
         const headCtx=head.getContext('2d',{willReadFrequently:true}),outCtx=output.getContext('2d');
-        surfaces[name]={profile,head,headCtx,output,outCtx,under,frame:outCtx.createImageData(output.width,output.height),variants:{},cache:null,avg:0,slow:false,lastPerf:0,bodyCache:null,bodyVariants:{}};
+        surfaces[name]={profile,head,headCtx,output,outCtx,under,frame:outCtx.createImageData(output.width,output.height),variants:{},cache:null,avg:0,slow:false,lastPerf:0,bodyCache:null,bodyVariants:{},bodySource:b};
       }
       ready=true; document.dispatchEvent(new Event('yunheng-rig-ready'));
     } catch(error) { failed=true; document.dispatchEvent(new Event('yunheng-rig-error')); }
@@ -57,7 +57,7 @@
     }
     const c=s.bodyCache;ctx.drawImage(c.output,-pad,-pad,c.output.width/c.q,c.output.height/c.q);
   }
-  function render(ctx,w,h,state,overlay) {
+  function render(ctx,w,h,state,overlay,attached) {
     if(!ready)return false;
     const rig=views[view], full=view==='full';
     const scale=full?Math.min((w-24)/rig.width,(h-20)/rig.height):Math.min(w/580,h/620)*1.02;
@@ -70,6 +70,7 @@
     ctx.scale(scale,scale);ctx.translate(full?-rig.width/2:-345,full?-rig.height/2:-328);
     const drawGroup=group=>{for(const p of rig.layers.filter(p=>p.group===group))drawPart(ctx,p,getEdit(p.id));};
     drawBody(ctx,rig,s,motion,drawGroup,pristine,now);
+    if(attached&&pristine&&!guides)attached(ctx,view,s.bodySource,now);
     const {profile,head,under}=s;
     const pose=mesh.normalize(state), headMotion=physics.active(motion,'head'), stationary=(mesh.isNeutral(pose)&&!headMotion)||guides;
     if(!mesh.isNeutral(pose)&&!guides&&pristine)ctx.drawImage(under,0,0);
