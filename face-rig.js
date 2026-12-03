@@ -167,7 +167,7 @@ const createYunhengFaceRenderer=function rendererFactory(F){
  function mouth(ctx,view,s){
    const m=F.mouthShape(s),p=sets[view].mouth;if(m.alpha<.015)return;
    const jaw=Math.max(0,Math.min(1,s.jaw||0)),round=Math.max(0,Math.min(1,s.round||0));
-   const w=Math.min(31,m.width*.91),h=Math.min(15,1.4+jaw*13+round*3),left=m.left*.55,right=m.right*.55;
+   const w=Math.min(35,m.width*.91),h=Math.min(16,1.4+jaw*13+round*3),left=m.left*.55,right=m.right*.55;
    if(!p.layers)p.layers=Object.fromEntries(['upperLip','lowerLip','cavity','teeth','tongue'].map(k=>[k,create(p.w*2,p.h*2)]));
    function shape(c){c.beginPath();c.moveTo(-w,-left);c.quadraticCurveTo(0,-h*.22,w,-right);c.quadraticCurveTo(w*.62,h*.72,0,h);c.quadraticCurveTo(-w*.62,h*.72,-w,-left);c.closePath();}
    const closed=jaw<.10&&round<.15;
@@ -176,7 +176,7 @@ const createYunhengFaceRenderer=function rendererFactory(F){
      else if(!closed){
        if(name==='cavity'){shape(c);c.fillStyle='#603641';c.fill();}
        if(name==='lowerLip'){c.beginPath();c.moveTo(w,-right);c.quadraticCurveTo(w*.62,h*.72,0,h);c.quadraticCurveTo(-w*.62,h*.72,-w,-left);c.strokeStyle='#8e555d';c.lineWidth=.85;c.stroke();}
-       if(h>5.5&&(name==='teeth'||name==='tongue')){shape(c);c.clip();if(name==='teeth'&&jaw>.25&&round<.65){c.fillStyle='#f5e8e1';c.beginPath();c.ellipse(0,-.25,w*.76,Math.min(3.2,h*.24),0,0,Math.PI*2);c.fill();}if(name==='tongue'){c.fillStyle='#b96979';c.beginPath();c.ellipse(0,h*.98,w*.48,h*.34,0,0,Math.PI*2);c.fill();}}
+       if(h>5.5&&(name==='teeth'||name==='tongue')){shape(c);c.clip();if(name==='teeth'&&jaw>.12&&round<.82){c.globalAlpha=Math.max(0,Math.min(1,(jaw-.12)/.2,(.82-round)/.22));c.fillStyle='#f5e8e1';c.beginPath();c.ellipse(0,-.25,w*.76,Math.min(3.2,h*.24),0,0,Math.PI*2);c.fill();}if(name==='tongue'){c.fillStyle='#b96979';c.beginPath();c.ellipse(0,h*.98,w*.48,h*.34,0,0,Math.PI*2);c.fill();}}
      }c.restore();
    }
    ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.globalAlpha*=m.alpha;ctx.drawImage(p.out,-p.w/2,-p.h/2);

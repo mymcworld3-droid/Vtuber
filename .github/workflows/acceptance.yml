@@ -1,7 +1,7 @@
-name: Stage 12 regional pose acceptance
+name: Stage 13 voice acceptance
 on:
   push:
-    branches: [main, 'phase9/**', 'phase10/**', 'phase11/**', 'phase12/**']
+    branches: [main, 'phase9/**', 'phase10/**', 'phase11/**', 'phase12/**', 'phase13/**']
   pull_request:
   workflow_dispatch:
 permissions:

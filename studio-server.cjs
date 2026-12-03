@@ -2,7 +2,7 @@
 'use strict';
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const P=require('./live-protocol.js'),Cubism=require('./cubism-bridge.js').core;
-const staticFiles=new Set(['index.html','output.html','live-protocol.js','live-client.js','output.js','rig.js','head-mesh.js','face-rig.js','physics-rig.js','cultivation-fx.js','cubism-bridge.js','assets/rig-data.js','assets/rig.json','assets/aligned-atlas.png','assets/reference-parts.zip','vendor/live2dcubismcore.min.js']);
+const staticFiles=new Set(['index.html','output.html','live-protocol.js','live-client.js','output.js','rig.js','head-mesh.js','face-rig.js','voice-rig.js','physics-rig.js','cultivation-fx.js','cubism-bridge.js','assets/rig-data.js','assets/rig.json','assets/aligned-atlas.png','assets/reference-parts.zip','vendor/live2dcubismcore.min.js']);
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.zip':'application/zip','.moc3':'application/octet-stream'};
 function modelCatalog(manifest){
  if(!manifest)return null;
@@ -26,6 +26,7 @@ function createServer({port=8765,token=crypto.randomBytes(24).toString('hex'),ma
   if(req.headers.origin&&req.headers.origin!=='http://'+req.headers.host)return json(res,403,{error:'origin denied'});
   try{
    const u=new URL(req.url,'http://'+req.headers.host),p=u.pathname,now=clock();
+   if(p==='/'||p==='/index.html')res.setHeader('Permissions-Policy','camera=(self), microphone=(self), geolocation=()');
    if(p.startsWith('/api/')){
     if(!validToken(req.headers['x-studio-token']))return json(res,401,{error:'token required'});
     if(req.method==='POST'&&req.headers.origin!=='http://'+req.headers.host)return json(res,403,{error:'origin required'});

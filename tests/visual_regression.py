@@ -165,6 +165,28 @@ try:
         seq[0].save(OUT/"xyz-sweep.gif",save_all=True,append_images=seq[1:],duration=65,loop=0,disposal=2)
         assert difference(seq[0],seq[-1])>100
         print("PASS phase 12: registered landmark disparity, 22 pose screenshots and 21 XYZ sweep frames")
+        # Phase 13: real mouth layers, five vowel poses and coarticulation.
+        page.add_script_tag(url="http://127.0.0.1:18767/voice-rig.js")
+        shapes=page.evaluate("YunhengVoice.shapes")
+        vowels={}
+        for name,shape in shapes.items():
+            im=local(shape)
+            vowels[name]=im.crop((301,320,400,375))
+            render("portrait",shape).save(OUT/("vowel-"+name+".png"))
+            assert difference(neutral,im,(310,326,391,369))>15,name+" no mouth change"
+            assert difference(neutral,im,(229,260,298,299))==0,name+" eye affected"
+        for i,a in enumerate(vowels):
+            for b in list(vowels)[i+1:]:
+                assert difference(vowels[a],vowels[b])>8,a+" vs "+b
+        sequence=[]
+        order=["A","I","U","E","O","A"]
+        for a,b in zip(order,order[1:]):
+            for i in range(5):
+                t=i/5; shape={k:shapes[a][k]*(1-t)+shapes[b][k]*t for k in shapes[a]}
+                sequence.append(render("portrait",shape).crop((250,270,440,430)))
+        sequence[0].save(OUT/"vowel-transition.gif",save_all=True,append_images=sequence[1:],duration=70,loop=0,disposal=2)
+        assert difference(sequence[0],sequence[10])>20
+        print("PASS phase 13: five distinct vowel screenshots, 25 coarticulation frames")
         assert not errors,errors
         browser.close()
         print(f"PASS {kind}: 12 real screenshots, 15 animated frames, independent local features, alpha and facial region checks")

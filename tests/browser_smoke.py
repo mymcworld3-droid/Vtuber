@@ -54,7 +54,36 @@ try:
         a.locator("#rigView").select_option("portrait")
         a.wait_for_function("window.YunhengRig.view==='portrait'")
         a.wait_for_function("""() => {const c=document.querySelector('#avatar');return c.width>0&&c.getContext('2d').getImageData(Math.floor(c.width/2),Math.floor(c.height/2),1,1).data[3]>0}""",timeout=20000)
+        # Exercise real Web Audio with a generated, local MediaStream instead of hardware.
+        # The stream is not connected to speakers and only numerical state is relayed.
+        a.evaluate("""() => {
+          const Original=window.AudioContext||window.webkitAudioContext;
+          window.__syntheticTracks=[];window.__audioContexts=[];
+          const Wrapped=function(){const c=new Original();window.__audioContexts.push(c);return c;};
+          window.AudioContext=Wrapped;
+          navigator.mediaDevices.getUserMedia=async opts=>{
+            if(!opts.audio||opts.video!==false)throw Error('unexpected media request');
+            const c=window.__audioContexts.at(-1),d=c.createMediaStreamDestination();
+            for(const freq of [800,1350]){const osc=c.createOscillator(),gain=c.createGain();osc.frequency.value=freq;gain.gain.value=.21;osc.connect(gain);gain.connect(d);osc.start();}
+            window.__syntheticTracks=d.stream.getTracks();return d.stream;
+          };
+        }""")
+        a.locator("#demo").click()
+        a.locator("#microMotion").uncheck()
+        a.locator("#naturalBlink").uncheck()
+        a.locator("#livePreview").uncheck()
+        a.locator("#voiceStart").click()
+        a.wait_for_function("YunhengMicrophone.active",timeout=20000)
+        a.wait_for_function("YunhengMicrophone.read(performance.now(),.005).level>.1",timeout=20000)
+        a.locator("#voiceMode").select_option("voice")
+        a.wait_for_function("""async token=>{const r=await fetch('/api/state',{headers:{'X-Studio-Token':token}});const p=(await r.json()).packet;return p&&p.snapshot.state.jaw>.15}""",arg=token,timeout=20000)
+        a.locator("#voiceStop").click()
+        a.wait_for_function("!YunhengMicrophone.active && window.__syntheticTracks.every(t=>t.readyState==='ended')")
+        a.locator("#voicePreview").select_option("U")
+        a.wait_for_function("""async token=>{const r=await fetch('/api/state',{headers:{'X-Studio-Token':token}});const p=(await r.json()).packet;return p&&p.snapshot.state.round>.7}""",arg=token,timeout=20000)
+        a.locator("#voicePreview").select_option("")
         a.close()
+        print("PASS phase 13: Web Audio synthetic stream, mic stop, vowel control and OBS numerical relay")
         assert not errors,errors
         browser.close()
         print(f"PASS {kind}: actual Canvas, alpha PNG, mobile layout, relay, modes and shortcuts")
