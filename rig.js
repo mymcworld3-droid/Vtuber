@@ -52,11 +52,13 @@
         const bc=b.getContext('2d'),hc=h.getContext('2d');
         for(const p of rig.layers)drawPart(p.group==='head'?hc:bc,p);
         materialLayers[name]=buildMaterials(name,rig,h,b);
+        const layers=materialLayers[name],pixels=c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+        const materialDepth=mesh.materialField(pixels(layers.hairFront),pixels(layers.hairRearVisible),rig.width,rig.height,name==='full'?2:8,name==='full'?3:12);
         const uc=under.getContext('2d'),image=uc.createImageData(rig.width,rig.height);
         image.data.set(mesh.underpaint(bc.getImageData(0,0,b.width,b.height).data,hc.getImageData(0,0,h.width,h.height).data,b.width,b.height,profile));
         uc.putImageData(image,0,0);
         const headCtx=head.getContext('2d',{willReadFrequently:true}),outCtx=output.getContext('2d');
-        surfaces[name]={profile,head,headCtx,output,outCtx,under,frame:outCtx.createImageData(output.width,output.height),variants:{},cache:null,avg:0,slow:false,lastPerf:0,bodyCache:null,bodyVariants:{},bodySource:b,headSource:h,faceSurface:makeCanvas(rig.width,rig.height),faceKey:null};
+        surfaces[name]={profile:{...profile,materialDepth},head,headCtx,output,outCtx,under,frame:outCtx.createImageData(output.width,output.height),variants:{},cache:null,avg:0,slow:false,lastPerf:0,bodyCache:null,bodyVariants:{},bodySource:b,headSource:h,faceSurface:makeCanvas(rig.width,rig.height),faceKey:null};
       }
       ready=true; document.dispatchEvent(new Event('yunheng-rig-ready'));
     } catch(error) { failed=true; document.dispatchEvent(new Event('yunheng-rig-error')); }
@@ -73,7 +75,7 @@
     if(!old||old.q!==q||old.revision!==revision||(old.key!==key&&now-old.at>=interval)){
       let v=s.bodyVariants[q];
       if(!v){const w=Math.ceil((rig.width+2*pad)*q),h=Math.ceil((rig.height+2*pad)*q),input=makeCanvas(w,h),output=makeCanvas(w,h),ic=input.getContext('2d',{willReadFrequently:true}),oc=output.getContext('2d');ic.scale(q,q);ic.translate(pad,pad);ic.drawImage(s.bodySource,0,0);v=s.bodyVariants[q]={input,output,oc,pixels:ic.getImageData(0,0,w,h).data,frame:oc.createImageData(w,h)};}
-      const cp=face.scaledProfile({...s.profile,pad,cols:16,rows:20},q);
+      const cp=face.scaledProfile({...s.profile,view:null,materialDepth:null,pad,cols:16,rows:20},q);
       cp.extraOffset=(x,y)=>physics.offset(view,'body',x/q,y/q,motion).map(n=>n*q);
       const grid=mesh.makeGrid(v.input.width,v.input.height,{yaw:0,pitch:0,roll:0},cp);
       mesh.warp(v.pixels,v.frame.data,v.input.width,v.input.height,grid);v.oc.putImageData(v.frame,0,0);
@@ -121,7 +123,7 @@
       if(!s.cache||s.cache.revision!==revision||s.cache.q!==q||(s.cache.key!==key&&now-s.cache.at>=interval)){
         const began=performance.now();
         let v=s.variants[q];
-        if(!v){const w=Math.ceil(head.width*q),h=Math.ceil(head.height*q),input=makeCanvas(w,h),output=makeCanvas(w,h),ic=input.getContext('2d',{willReadFrequently:true}),oc=output.getContext('2d');v=s.variants[q]={input,output,ic,oc,frame:oc.createImageData(w,h),profile:face.scaledProfile(profile,q)};}
+        if(!v){const w=Math.ceil(head.width*q),h=Math.ceil(head.height*q),input=makeCanvas(w,h),output=makeCanvas(w,h),ic=input.getContext('2d',{willReadFrequently:true}),oc=output.getContext('2d');v=s.variants[q]={input,output,ic,oc,frame:oc.createImageData(w,h),profile:face.scaledProfile({...profile,cols:full?22:30,rows:full?18:26},q)};}
         const {input,output,ic,oc,frame,profile:cp}=v;
         ic.setTransform(1,0,0,1,0,0);ic.clearRect(0,0,input.width,input.height);
         ic.save();ic.scale(q,q);ic.translate(profile.pad,profile.pad);
@@ -143,7 +145,7 @@
     if(guides){const p=rig.layers.find(p=>p.id===selected&&p.group==='head');if(p)outline(ctx,p,getEdit(p.id),scale);}
     ctx.restore();return true;
   }
-  const api={render,views,get ready(){return ready;},get failed(){return failed;},get view(){return view;},getNeutral:name=>neutral[name],getMaterialLayers:name=>materialLayers[name]||{},getMaterialInfo:name=>Object.fromEntries(Object.entries(materialLayers[name]||{}).map(([k,c])=>[k,{center:[c.width/2,c.height/2],rotation:0,drawSize:[c.width,c.height],textureSize:[c.width,c.height],kind:'visible source partition'}])),getEdit,setEdit,setView:name=>{if(views[name]&&view!==name){view=name;sim.reset();revision++;}},setGuides:value=>{guides=!!value;sim.reset();revision++;},setSelected:id=>{selected=id;},setPhysics:o=>{physicsOptions={...physicsOptions,...o};sim.reset();revision++;},resetPhysics:()=>{sim.reset();revision++;},setQuality:value=>{if(['auto','high','low'].includes(value)){qualityMode=value;revision++;for(const s of Object.values(surfaces)){s.avg=0;s.slow=false;s.cache=null;}}},reset:()=>{edits[view]={};revision++;},exportConfig:()=>({version:2,offsets:JSON.parse(JSON.stringify(edits))})};
+  const api={render,views,get ready(){return ready;},get failed(){return failed;},get view(){return view;},getNeutral:name=>neutral[name],getPoseLandmarks:(name,pose)=>{const c=surfaces[name]?.profile;if(!c)return {};return Object.fromEntries(mesh.regions[name].map(([k,x,y])=>[k,mesh.point(x,y,mesh.normalize(pose),c)]));},getMaterialLayers:name=>materialLayers[name]||{},getMaterialInfo:name=>Object.fromEntries(Object.entries(materialLayers[name]||{}).map(([k,c])=>[k,{center:[c.width/2,c.height/2],rotation:0,drawSize:[c.width,c.height],textureSize:[c.width,c.height],kind:'visible source partition'}])),getEdit,setEdit,setView:name=>{if(views[name]&&view!==name){view=name;sim.reset();revision++;}},setGuides:value=>{guides=!!value;sim.reset();revision++;},setSelected:id=>{selected=id;},setPhysics:o=>{physicsOptions={...physicsOptions,...o};sim.reset();revision++;},resetPhysics:()=>{sim.reset();revision++;},setQuality:value=>{if(['auto','high','low'].includes(value)){qualityMode=value;revision++;for(const s of Object.values(surfaces)){s.avg=0;s.slow=false;s.cache=null;}}},reset:()=>{edits[view]={};revision++;},exportConfig:()=>({version:2,offsets:JSON.parse(JSON.stringify(edits))})};
   window.YunhengRig=api;
   document.addEventListener('DOMContentLoaded',()=>{
     const $=id=>document.getElementById(id),select=$('rigView'),part=$('rigPart'),x=$('rigX'),y=$('rigY'),visible=$('rigVisible'),status=$('rigStatus');

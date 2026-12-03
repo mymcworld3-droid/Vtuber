@@ -4,11 +4,40 @@ const createYunhengMesh = function meshFactory(){
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),unit=v=>Number.isFinite(v)?clamp(v,-1,1):0;
   const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
   const profiles={
-    portrait:{cx:350,cy:250,rx:218,ry:245,neckTop:325,neckBottom:438,shift:24,tilt:.18,pad:72,cols:20,rows:18,seam:[320,385,475,460],radius:12},
-    full:{cx:120,cy:30,rx:30,ry:34,neckTop:39,neckBottom:63,shift:3.8,tilt:.18,pad:42,cols:14,rows:12,seam:[108,51,135,69],radius:3}
+    portrait:{view:'portrait',cx:350,cy:250,rx:218,ry:245,neckTop:325,neckBottom:438,shift:24,tilt:.18,pad:72,cols:20,rows:18,seam:[320,385,475,460],radius:12},
+    full:{view:'full',cx:120,cy:30,rx:30,ry:34,neckTop:39,neckBottom:63,shift:3.8,tilt:.18,pad:42,cols:14,rows:12,seam:[108,51,135,69],radius:3}
   };
   function normalize(p={}){return {yaw:unit(p.yaw),pitch:unit(p.pitch),roll:unit(p.roll)};}
   function isNeutral(p){return Math.max(Math.abs(p.yaw),Math.abs(p.pitch),Math.abs(p.roll))<.0001;}
+
+  // Art-space landmarks, relative to the original asymmetric neutral drawing.
+  const regions={
+    portrait:[['eyeR',265,278,47,35,.64],['eyeL',378,237,51,37,.66],['browR',253,249,46,23,.48],['browL',378,207,48,25,.48],['nose',323,305,35,39,1.02],['mouth',349,344,49,31,.76],['cheekR',253,316,66,67,.35],['cheekL',413,289,70,69,.42],['chin',357,395,58,39,.46],['templeR',185,231,53,79,.12],['templeL',480,244,54,80,.12],['crown',350,105,140,94,.30]],
+    full:[['eyeR',111.5,36.7,6,4,.64],['eyeL',129,35.6,6,4,.66],['browR',111,31,5,3,.48],['browL',129,30,5,3,.48],['nose',120,42,4.8,5.5,1.02],['mouth',120,48,6,4,.76],['cheekR',108,45,7,8,.35],['cheekL',134,44,7,8,.42],['chin',121,55,7,5,.46],['templeR',99,30,6,9,.12],['templeL',142,30,6,9,.12],['crown',120,13,19,13,.30]]
+  };
+  const keys=[-1,-.5,0,.5,1],angles={yaw:[-.40,-.18,0,.18,.40],pitch:[-.30,-.135,0,.135,.30],roll:[-.22,-.10,0,.10,.22]};
+  function interpolate(axis,v){v=unit(v);const a=angles[axis];if(!a)return 0;const i=Math.min(3,Math.max(0,Math.floor((v+1)*2))),t=(v-keys[i])*2,y0=a[i],y1=a[i+1],d0=i===0?y1-y0:(a[i+1]-a[i-1])/2,d1=i===3?y1-y0:(a[i+2]-a[i])/2;return (2*t*t*t-3*t*t+1)*y0+(t*t*t-2*t*t+t)*d0+(-2*t*t*t+3*t*t)*y1+(t*t*t-t*t)*d1;}
+  function regionalDepth(x,y,c){const q=c.rx/profiles[c.view].rx,X=x/q,Y=y/q;let sum=.18,weight=.65;
+    for(const [,cx,cy,rx,ry,z] of regions[c.view]){const w=2.2*Math.exp(-1.7*((X-cx)/rx)**2-1.7*((Y-cy)/ry)**2);sum+=w*z;weight+=w;}
+    let d=sum/weight;if(c.materialDepth){const h=c.materialDepth(X,Y);d=d*(1-h.front-h.rear)+.47*h.front+.12*h.rear;}return d;}
+  function materialField(front,rear,w,h,step=8,radius=12){
+    function integral(p){const a=new Float64Array((w+1)*(h+1));for(let y=1;y<=h;y++){let row=0;for(let x=1;x<=w;x++){row+=p[((y-1)*w+x-1)*4+3]/255;a[y*(w+1)+x]=a[(y-1)*(w+1)+x]+row;}}return a;}
+    const A=integral(front),B=integral(rear),cols=Math.ceil(w/step)+1,rows=Math.ceil(h/step)+1,grid=[];
+    for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){const x=i*step,y=j*step,x0=Math.max(0,x-radius),x1=Math.min(w,x+radius),y0=Math.max(0,y-radius),y1=Math.min(h,y+radius);
+      const mean=a=>x1<=x0||y1<=y0?0:(a[y1*(w+1)+x1]-a[y0*(w+1)+x1]-a[y1*(w+1)+x0]+a[y0*(w+1)+x0])/((x1-x0)*(y1-y0));grid.push([mean(A)*.85,mean(B)*.85]);}
+    return (x,y)=>{if(x<0||y<0||x>=w||y>=h)return {front:0,rear:0};const a=x/step,b=y/step,i=Math.floor(a),j=Math.floor(b),u=a-i,v=b-j,k=j*cols+i;const value=n=>clamp(grid[k][n]*(1-u)*(1-v)+grid[k+1][n]*u*(1-v)+grid[k+cols][n]*(1-u)*v+grid[k+cols+1][n]*u*v,0,.85);const f=value(0),r=value(1);return {front:f,rear:Math.min(r,1-f)};};
+  }
+  // Project the regional relief relative to its original texture coordinates.
+  // Blend a bounded residual into the proven base field, with the same neck anchor.
+  function regionalOffset(x,y,p,c){
+    const a=interpolate('yaw',p.yaw),b=interpolate('pitch',p.pitch),r=interpolate('roll',p.roll);
+    const u=clamp((x-c.cx)/c.rx,-1.25,1.25),v=clamp((y-c.cy)/c.ry,-1.25,1.25),d=regionalDepth(x,y,c);
+    const z=d-.24,f=1/(1+.10*(u*Math.sin(a)-v*Math.sin(b)));
+    const dx=c.rx*(.42*z*Math.sin(a)+.30*u*(Math.cos(a)-1)+.15*u*(f-1)-.12*v*Math.sin(r));
+    const dy=c.rx*(.34*z*Math.sin(b)+.15*v*(Math.cos(b)-1)+.10*u*Math.sin(r)+.055*Math.sin(a)*u*v);
+    const weight=(1-smooth((y-c.neckTop)/(c.neckBottom-c.neckTop)))*(1-smooth((Math.abs((x-c.cx)/c.rx)-1.05)/.65));
+    return [dx*weight,dy*weight];
+  }
   function point(x,y,p,c){
     const u=(x-c.cx)/c.rx,v=(y-c.cy)/c.ry;
     const depth=Math.exp(-1.55*u*u-.8*v*v);
@@ -18,7 +47,7 @@ const createYunhengMesh = function meshFactory(){
     const yy=(y-c.cy)*(1-.08*p.pitch*p.pitch)*perspective+p.pitch*c.shift*(.38+.64*depth)+p.yaw*c.shift*.13*u;
     const a=p.roll*c.tilt,cs=Math.cos(a),sn=Math.sin(a);
     const nx=c.cx+xx*cs-yy*sn,ny=c.cy+xx*sn+yy*cs;
-    return [x+(nx-x)*weight,y+(ny-y)*weight];
+    const d=c.view&&regions[c.view]?regionalOffset(x,y,p,c):[0,0];return [x+(nx-x)*weight+d[0],y+(ny-y)*weight+d[1]];
   }
   function area(a,b,c){return (b.X-a.X)*(c.Y-a.Y)-(b.Y-a.Y)*(c.X-a.X);}
   function makeGrid(w,h,requested,c){
@@ -80,6 +109,6 @@ const createYunhengMesh = function meshFactory(){
     }
     return out;
   }
-  return {profiles,normalize,isNeutral,point,makeGrid,area,warp,underpaint};
+  return {profiles,regions,keys,angles,interpolate,regionalDepth,regionalOffset,materialField,normalize,isNeutral,point,makeGrid,area,warp,underpaint};
 };
 if(typeof module!=='undefined'&&module.exports)module.exports=createYunhengMesh();else window.YunhengMesh=createYunhengMesh();

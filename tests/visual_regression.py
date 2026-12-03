@@ -135,6 +135,36 @@ try:
             frames.append(im.crop((178,175,465,438)).resize((287,263)))
         frames[0].save(OUT/"animation.gif",save_all=True,append_images=frames[1:],duration=65,loop=0,disposal=2)
         assert difference(frames[0],frames[7])>100 and difference(frames[7],frames[-1])>100
+        # Phase 12: actual browser regional poses with native layer depth maps.
+        landmarks=page.evaluate("""() => {
+          const R=YunhengRig, M=YunhengMesh, result={};
+          for(const v of ['portrait','full']){
+            const neutral=R.getPoseLandmarks(v,{yaw:0,pitch:0,roll:0}),left=R.getPoseLandmarks(v,{yaw:-1,pitch:0,roll:0}),right=R.getPoseLandmarks(v,{yaw:1,pitch:0,roll:0});
+            result[v]={neutral,left,right};
+            for(const k of Object.keys(neutral))if(![...left[k],...right[k]].every(Number.isFinite))throw Error('nonfinite landmark');
+          }return result;
+        }""")
+        (OUT/"pose-landmarks.json").write_text(json.dumps(landmarks,indent=2),encoding="utf-8")
+        for view,pts in landmarks.items():
+            assert pts["right"]["nose"][0]>pts["neutral"]["nose"][0]>pts["left"]["nose"][0],view+" yaw direction"
+            assert abs((pts["right"]["nose"][0]-pts["left"]["nose"][0])-(pts["right"]["templeR"][0]-pts["left"]["templeR"][0]))>1,view+" no regional disparity"
+        sweep=[(-1,0,0),(-.5,0,0),(0,0,0),(.5,0,0),(1,0,0),(0,-1,0),(0,1,0),(0,0,-1),(0,0,1),(-.8,.6,-.5),(.8,-.6,.5)]
+        for view in ['portrait','full']:
+            turn_frames=[]
+            for i,(yaw,pitch,roll) in enumerate(sweep):
+                im=render(view,{"yaw":yaw,"pitch":pitch,"roll":roll,"blinkL":.15,"jaw":.2})
+                assert im.getchannel("A").getextrema()==(0,255),view+" alpha"
+                im.save(OUT/(view+"-pose-"+str(i)+".png"))
+                turn_frames.append(im)
+            assert difference(turn_frames[0],turn_frames[4])>100,view+" turn unchanged"
+        seq=[]
+        for i in range(21):
+            t=i/20
+            im=render("portrait",{"yaw":-1+2*t,"pitch":.3*__import__('math').sin(t*6.283),"roll":.2*__import__('math').sin(t*6.283),"jaw":.25})
+            seq.append(im.resize((408,393)))
+        seq[0].save(OUT/"xyz-sweep.gif",save_all=True,append_images=seq[1:],duration=65,loop=0,disposal=2)
+        assert difference(seq[0],seq[-1])>100
+        print("PASS phase 12: registered landmark disparity, 22 pose screenshots and 21 XYZ sweep frames")
         assert not errors,errors
         browser.close()
         print(f"PASS {kind}: 12 real screenshots, 15 animated frames, independent local features, alpha and facial region checks")

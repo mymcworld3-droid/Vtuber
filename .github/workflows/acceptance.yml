@@ -1,7 +1,7 @@
-name: Stage 11 layered model acceptance
+name: Stage 12 regional pose acceptance
 on:
   push:
-    branches: [main, 'phase9/**', 'phase10/**', 'phase11/**']
+    branches: [main, 'phase9/**', 'phase10/**', 'phase11/**', 'phase12/**']
   pull_request:
   workflow_dispatch:
 permissions:
