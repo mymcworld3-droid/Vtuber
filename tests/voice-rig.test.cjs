@@ -22,6 +22,6 @@ test('phase 13 microphone lifecycle and cancellation',async()=>{
  class Audio{constructor(){this.state='running';this.sampleRate=48000;}resume(){return Promise.resolve();}close(){closed++;return Promise.resolve();}createMediaStreamSource(){return {connect(){},disconnect(){}};}createAnalyser(){return {fftSize:2048,frequencyBinCount:1024,disconnect(){},getFloatTimeDomainData(a){a.fill(.18);},getFloatFrequencyData(a){a.set(signal('A',48000).spectrum);}};}}
  const env={AudioContext:Audio,navigator:{mediaDevices:{getUserMedia:()=>Promise.resolve(stream)}}},mic=microphone(V,env);
  assert.ok(await mic.start());assert.ok(mic.active);assert.equal(mic.read(100).vowel,'A');assert.equal(await mic.start(),false);ended();assert.ok(!mic.active);assert.equal(stopped,1);assert.equal(closed,1);
- env.navigator.mediaDevices.getUserMedia=()=>new Promise(r=>resolve=r);const task=mic.start();await Promise.resolve();mic.stop();resolve(stream);assert.equal(await task,false);assert.ok(!mic.active);assert.equal(stopped,2);assert.equal(closed,2);
+ env.navigator.mediaDevices.getUserMedia=()=>new Promise(r=>resolve=r);const task=mic.start();for(let i=0;i<12&&!resolve;i++)await Promise.resolve();assert.equal(typeof resolve,'function');mic.stop();resolve(stream);assert.equal(await task,false);assert.ok(!mic.active);assert.equal(stopped,2);assert.equal(closed,2);
  env.navigator.mediaDevices.getUserMedia=()=>Promise.reject(Error('denied'));await assert.rejects(mic.start(),/denied/);assert.ok(!mic.active&&!mic.pending);assert.equal(closed,3);
 });
