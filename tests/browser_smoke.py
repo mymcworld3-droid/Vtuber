@@ -56,24 +56,50 @@ try:
         a.wait_for_function("""() => {const c=document.querySelector('#avatar');return c.width>0&&c.getContext('2d').getImageData(Math.floor(c.width/2),Math.floor(c.height/2),1,1).data[3]>0}""",timeout=20000)
         # Exercise real Web Audio with a generated, local MediaStream instead of hardware.
         # The stream is not connected to speakers and only numerical state is relayed.
-        a.evaluate("""() => {
-          const Original=window.AudioContext||window.webkitAudioContext;
-          window.__syntheticTracks=[];window.__audioContexts=[];
-          const Wrapped=function(){const c=new Original();window.__audioContexts.push(c);return c;};
-          window.AudioContext=Wrapped;
-          navigator.mediaDevices.getUserMedia=async opts=>{
-            if(!opts.audio||opts.video!==false)throw Error('unexpected media request');
-            const c=window.__audioContexts.at(-1),d=c.createMediaStreamDestination();
-            for(const freq of [800,1350]){const osc=c.createOscillator(),gain=c.createGain();osc.frequency.value=freq;gain.gain.value=.21;osc.connect(gain);gain.connect(d);osc.start();}
-            window.__syntheticTracks=d.stream.getTracks();return d.stream;
-          };
-        }""")
+        if kind=="webkit":
+            # Linux headless WebKit does not reliably open a real-time audio output
+            # device. Verify actual Web Audio offline synthesis and the real acoustic
+            # kernel, then inject that PCM into a deterministic capture adapter for
+            # UI/lifecycle/relay checks. No claim of physical microphone validation.
+            result=a.evaluate("""async () => {
+              const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+              const fft=2048,rate=48000,c=new Offline(1,fft,rate);
+              for(const freq of [800,1350]){const o=c.createOscillator(),g=c.createGain();o.frequency.value=freq;g.gain.value=.21;o.connect(g);g.connect(c.destination);o.start();}
+              const buffer=await c.startRendering(),pcm=buffer.getChannelData(0),spectrum=new Float32Array(fft/2);
+              for(let k=0;k<spectrum.length;k++){let re=0,im=0;for(let n=0;n<fft;n++){const v=pcm[n]*(.5-.5*Math.cos(2*Math.PI*n/(fft-1))),a=2*Math.PI*k*n/fft;re+=v*Math.cos(a);im-=v*Math.sin(a);}spectrum[k]=20*Math.log10(Math.max(1e-7,Math.hypot(re,im)/fft));}
+              const analysis=YunhengVoice.analyze(pcm,spectrum,rate,fft);
+              window.__syntheticTracks=[{readyState:'live',stop(){this.readyState='ended';},addEventListener(){}}];
+              const stream={getTracks:()=>window.__syntheticTracks,getAudioTracks:()=>window.__syntheticTracks};
+              window.AudioContext=class {
+                constructor(){this.state='running';this.sampleRate=rate;}
+                resume(){return Promise.resolve();}close(){this.state='closed';return Promise.resolve();}
+                createMediaStreamSource(){return {connect(){},disconnect(){}};}
+                createAnalyser(){return {fftSize:fft,frequencyBinCount:fft/2,smoothingTimeConstant:0,disconnect(){},getFloatTimeDomainData(a){a.set(pcm);},getFloatFrequencyData(a){a.set(spectrum);}};}
+              };
+              navigator.mediaDevices.getUserMedia=async opts=>{if(!opts.audio||opts.video!==false)throw Error('unexpected media request');return stream;};
+              return {vowel:analysis.vowel,level:analysis.level};
+            }""")
+            assert result["vowel"]=="A" and result["level"]>.1,result
+            print("PASS WebKit offline Web Audio synthesis and acoustic classification; realtime capture adapter simulated")
+        else:
+            a.evaluate("""() => {
+              const Original=window.AudioContext||window.webkitAudioContext;
+              window.__syntheticTracks=[];window.__audioContexts=[];
+              const Wrapped=function(){const c=new Original();window.__audioContexts.push(c);return c;};
+              window.AudioContext=Wrapped;
+              navigator.mediaDevices.getUserMedia=async opts=>{
+                if(!opts.audio||opts.video!==false)throw Error('unexpected media request');
+                const c=window.__audioContexts.at(-1),d=c.createMediaStreamDestination();
+                for(const freq of [800,1350]){const osc=c.createOscillator(),gain=c.createGain();osc.frequency.value=freq;gain.gain.value=.21;osc.connect(gain);gain.connect(d);osc.start();}
+                window.__syntheticTracks=d.stream.getTracks();return d.stream;
+              };
+            }""")
         a.locator("#demo").click()
         a.locator("#microMotion").uncheck()
         a.locator("#naturalBlink").uncheck()
         a.locator("#livePreview").uncheck()
         a.locator("#voiceStart").click()
-        a.wait_for_function("YunhengMicrophone.active",timeout=20000)
+        try:\n            a.wait_for_function("YunhengMicrophone.active",timeout=20000)\n        except Exception:\n            print("microphone status:",a.locator("#voiceStatus").inner_text(),flush=True)\n            raise
         a.wait_for_function("YunhengMicrophone.read(performance.now(),.005).level>.1",timeout=20000)
         a.locator("#voiceMode").select_option("voice")
         a.wait_for_function("""async token=>{const r=await fetch('/api/state',{headers:{'X-Studio-Token':token}});const p=(await r.json()).packet;return p&&p.snapshot.state.jaw>.15}""",arg=token,timeout=20000)
@@ -83,7 +109,7 @@ try:
         a.wait_for_function("""async token=>{const r=await fetch('/api/state',{headers:{'X-Studio-Token':token}});const p=(await r.json()).packet;return p&&p.snapshot.state.round>.7}""",arg=token,timeout=20000)
         a.locator("#voicePreview").select_option("")
         a.close()
-        print("PASS phase 13: Web Audio synthetic stream, mic stop, vowel control and OBS numerical relay")
+        print("PASS phase 13: "+("offline audio/capture adapter" if kind=="webkit" else "real Web Audio synthetic stream")+", mic stop, vowel control and OBS numerical relay")
         assert not errors,errors
         browser.close()
         print(f"PASS {kind}: actual Canvas, alpha PNG, mobile layout, relay, modes and shortcuts")

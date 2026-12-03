@@ -60,7 +60,8 @@ const createYunhengMicrophone=function microphoneFactory(core,env){
   if(pending||stream)return false;const id=++token;pending=true;let s=null,c=null;
   try{const Audio=env.AudioContext||env.webkitAudioContext;if(!Audio||!env.navigator?.mediaDevices?.getUserMedia)throw Error('需 HTTPS 或 localhost 與 Web Audio 支援');
    // Resume on user gesture before waiting for permission (WebKit).
-   c=new Audio();context=c;await c.resume();if(id!==token)return false;
+   c=new Audio();context=c;
+   let timer;try{await Promise.race([c.resume(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('音訊引擎啟動逾時，請確認瀏覽器音訊權限與裝置')),6000);})]);}finally{clearTimeout(timer);}if(id!==token)return false;
    s=await env.navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:false},video:false});
    if(id!==token){s.getTracks().forEach(t=>t.stop());return false;}
    stream=s;source=c.createMediaStreamSource(s);analyser=c.createAnalyser();analyser.fftSize=2048;analyser.smoothingTimeConstant=.15;source.connect(analyser);
