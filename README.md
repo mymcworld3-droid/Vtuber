@@ -111,3 +111,5 @@ CI 每個 Chromium/WebKit 工作另執行 `python tests/visual_regression.py chr
 不錄音、不連接喇叭、不上傳聲音，OBS 仍只接收既有 18 個數值通道。控制台允許麥克風權限，輸出頁拒絕麥克風；停止、頁面離開或音軌結束時釋放資源。Cubism 模型依現有 ParamMouthOpenY/Form 近似映射，並非所有第三方模型均有獨立五母音參數。CI 增加合成頻譜、混合、時間動作、麥克風取消與資源生命週期測試，瀏覽器測試使用生成 MediaStream 與實際 Web Audio，不代表實體麥克風、真人語音準確率或端到端延遲測量。視覺產物新增五母音截圖及過渡 GIF。
 
 驗收差異：首輪 Chromium 即時 Web Audio 合成串流成功，Linux headless WebKit 麥克風啟用逾時，未能判定實體 Safari 是否同樣發生。增加音訊引擎啟動逾時回報；WebKit 驗收改為真實 OfflineAudioContext 合成 PCM、DFT 與聲學核心分類，並以合成捕捉介面驗證控制台、停止及 OBS 數值同步。Chromium 繼續使用真實即時 Web Audio MediaStream。兩者均執行實際瀏覽器渲染與動畫測試。WebKit 即時音訊仍需實機驗收。
+
+麥克風相容性：只要求瀏覽器宣告支援的音訊 constraints；若裝置拒絕進階條件，回退至基本 audio:true（不重試使用者拒絕權限）。WebKit 測試夾具以明確屬性覆寫擷取介面，避免誤呼叫 Linux 原生麥克風。

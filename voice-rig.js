@@ -62,7 +62,8 @@ const createYunhengMicrophone=function microphoneFactory(core,env){
    // Resume on user gesture before waiting for permission (WebKit).
    c=new Audio();context=c;
    let timer;try{await Promise.race([c.resume(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('音訊引擎啟動逾時，請確認瀏覽器音訊權限與裝置')),6000);})]);}finally{clearTimeout(timer);}if(id!==token)return false;
-   s=await env.navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:false},video:false});
+   const media=env.navigator.mediaDevices,supported=media.getSupportedConstraints?.()||{},audio={};for(const [key,value] of Object.entries({echoCancellation:true,noiseSuppression:true,autoGainControl:false}))if(supported[key])audio[key]=value;
+   try{s=await media.getUserMedia({audio:Object.keys(audio).length?audio:true,video:false});}catch(error){if(id!==token)return false;if(!Object.keys(audio).length||!['OverconstrainedError','ConstraintNotSatisfiedError','TypeError'].includes(error.name))throw error;s=await media.getUserMedia({audio:true,video:false});}
    if(id!==token){s.getTracks().forEach(t=>t.stop());return false;}
    stream=s;source=c.createMediaStreamSource(s);analyser=c.createAnalyser();analyser.fftSize=2048;analyser.smoothingTimeConstant=.15;source.connect(analyser);
    samples=new Float32Array(analyser.fftSize);spectrum=new Float32Array(analyser.frequencyBinCount);

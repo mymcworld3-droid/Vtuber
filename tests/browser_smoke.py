@@ -70,13 +70,16 @@ try:
               const analysis=YunhengVoice.analyze(pcm,spectrum,rate,fft);
               window.__syntheticTracks=[{readyState:'live',stop(){this.readyState='ended';},addEventListener(){}}];
               const stream={getTracks:()=>window.__syntheticTracks,getAudioTracks:()=>window.__syntheticTracks};
-              window.AudioContext=class {
+              const FixtureAudio=class {
                 constructor(){this.state='running';this.sampleRate=rate;}
                 resume(){return Promise.resolve();}close(){this.state='closed';return Promise.resolve();}
                 createMediaStreamSource(){return {connect(){},disconnect(){}};}
                 createAnalyser(){return {fftSize:fft,frequencyBinCount:fft/2,smoothingTimeConstant:0,disconnect(){},getFloatTimeDomainData(a){a.set(pcm);},getFloatFrequencyData(a){a.set(spectrum);}};}
               };
-              navigator.mediaDevices.getUserMedia=async opts=>{if(!opts.audio||opts.video!==false)throw Error('unexpected media request');return stream;};
+              Object.defineProperty(window,'AudioContext',{configurable:true,writable:true,value:FixtureAudio});
+              const fixture=async opts=>{if(!opts.audio||opts.video!==false)throw Error('unexpected media request');return stream;};
+              Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:fixture}});
+              if(navigator.mediaDevices.getUserMedia!==fixture||window.AudioContext!==FixtureAudio)throw Error('capture fixture not installed');
               return {vowel:analysis.vowel,level:analysis.level};
             }""")
             assert result["vowel"]=="A" and result["level"]>.1,result
