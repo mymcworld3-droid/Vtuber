@@ -1,0 +1,4 @@
+# Proprietary SDK and user-owned models: install locally only
+/vendor/
+/models/
+/node_modules/

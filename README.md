@@ -1,6 +1,6 @@
-# 雲珩 VTuber Studio｜Phase 6
+# 雲珩 VTuber Studio｜Phase 7
 
-銀紫髮、無眼鏡，科技 × 修仙。分層 Canvas 2D 原型，並非 Live2D Cubism 模型。
+銀紫髮、無眼鏡，科技 × 修仙。預設雲珩為分層 Canvas 2D 原型；另有選配 Cubism 3/4 Web 模型引擎。
 
 ## 使用
 
@@ -47,3 +47,19 @@
 - 獨立透明後景/前景 Canvas 位於角色 Canvas 兩側；飛劍與粒子依深度切換，前景避開臉部中心，飛劍以側向走廊及淡出減少橫掃五官。服裝能量從原有青藍色軀幹像素產生遮罩，於身體後、頭部前繪製，對位或修改圖層時停用。遮罩為中立圖層近似，衣料擺動時可能有輕微偏移。日常模式移除舊裝飾環。
 - 自動依舞台寬度與特效繪製耗時調整低/中/高預算：18/40/72 粒子、24/30/45 Hz 上限、DPR 1/1.35/1.75；獨立特效畫質與強度控制，尊重系統減少動態，暫停恢復不累積時間。日常淡出完畢停止特效重繪。實際 FPS 尚未在手機測量。
 - 本次最終版本執行 1493 個特效核心/模擬繪製斷言、10 個 Canvas 生命週期檢查，以及 887 個既有頭部、五官及物理回歸斷言；語法/層級接線檢查。實際圖集兩種立繪的青藍遮罩均非空。可執行 `node --test tests/*.test.cjs`。程序化向量特效，非新增分層原畫；未驗證真實攝影機、實際手機 FPS 及視覺完整性，未部署。
+
+## 第七階段：Cubism 雙引擎（需使用者安裝 SDK）
+
+1. 由 [Live2D 官方 SDK 下載](https://www.live2d.com/en/sdk/download/web/) 取得相容 Cubism Core，閱讀並同意官方條款。從 SDK 的 Core 資料夾複製 `live2dcubismcore.min.js` 至本專案 `vendor/live2dcubismcore.min.js`。此檔被 gitignore 排除，請勿未經授權提交。預設雲珩無須此檔。
+2. 在 localhost 啟動專案，選「07 / Live2D Cubism 模型」的資料夾（恰好一個 .model3.json，包含 .moc3、PNG 紋理及所有引用資源），點載入。選擇的模型不會由本程式上傳；以本機 Blob URL 讀取，拒絕外部／越界資源。大小上限單檔 64 MiB、引用資源總量 180 MiB。資料夾選取需支援 webkitdirectory。載入時才從 jsDelivr 取得固定版本 PixiJS 6.5.10 與 pixi-live2d-display 0.4.0 cubism4 bundle（第三方轉接器，並非最新官方完整 Framework）；需網路。請先確保這些依賴符合您的安全與授權要求。
+3. 正式模型以標準 ParamAngleX/Y/Z、ParamEyeLOpen/ROpen、ParamEyeBallX/Y、ParamBrowLY/RY/Form、ParamMouthOpenY/Form、ParamBodyAngleX、ParamBreath 驅動。只映射 moc3 真實存在的 ID，依模型最小值／預設值／最大值限制，缺少參數明列。共享眼球參數使用雙眼平均；正負方向可反轉。非標準參數需自訂綁定，尚無映射編輯器。模型本身必須已 rigging。
+4. 模型原生 physics3、pose3、表情由 runtime 處理。追蹤在原生表情／自然動作之後、物理求解之前寫入，混合權重 100% 時追蹤優先；調低可保留原生表情。原生物理可停用。原有 18 個追蹤通道及手動測試沿用。舞台共享前後景靈陣／符籙／飛劍／粒子／爆發；雲珩專屬服裝像素遮罩不套用第三方模型。
+5. 允許切回雲珩或卸載，載入失敗保留原模型；卸載釋放模型、貼圖、Blob URL 及 WebGL 資源。WebGL 中斷回退至雲珩。依舞台寬度限制 DPR、省電模式限制更新；尚未實測效能。
+
+### 授權與限制
+
+官方 Core 未提交、未附帶任何第三方模型。請查閱 [SDK Release License](https://www.live2d.com/en/sdk/license/) 與 [官方說明](https://help.live2d.com/en/sdk/sdk_001/)。此應用允許匯入外部模型，可能屬 Expandable Application，不能假設個人／小型企業免出版授權；公開發行前請向 Live2D 確認適用的特別授權、費用及標示。模型素材授權另行確認。原始雲珩 PNG 不等於 moc3，需 Cubism Editor 分層原畫、網格／變形器／參數綁定與匯出。此版本轉接器主要針對 Cubism 3/4，Cubism 5 新功能與新 moc 版本未保證支援。
+
+### 測試
+
+`node --test tests/*.test.cjs`。本階段執行 26 個模型資源、參數、權重及物理更新順序的核心斷言、34 個模擬 runtime 生命週期斷言，以及第 3–6 階段共 5 組測試函式回歸（JavaScript 測試環境，非實際 WebGL）。未取得授權 Core 或正式模型，無法實際驗證 SDK WebGL 渲染、實體鏡頭及手機 FPS；此階段為可安裝的雙引擎程式整合，並非完整 Live2D 雲珩模型。未部署。
