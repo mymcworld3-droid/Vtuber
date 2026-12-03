@@ -35,7 +35,7 @@ const createYunhengMesh = function meshFactory(){
       factor*=.8;p={yaw:requested.yaw*factor||0,pitch:requested.pitch*factor||0,roll:requested.roll*factor||0};p=normalize(p);
     }
     // A pathological input still produces a valid identity mesh.
-    return makeGrid(w,h,{yaw:0,pitch:0,roll:0},{...c,extraOffset:null});
+    const safe=makeGrid(w,h,{yaw:0,pitch:0,roll:0},{...c,extraOffset:null});return {...safe,factor:0};
   }
   // Shared vertices + inverse triangle sampling in destination pixel space.
   // Premultiplied interpolation avoids black fringes and clip-edge cracks.

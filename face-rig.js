@@ -61,25 +61,70 @@ const createYunhengFace=function faceFactory(){
    const jaw=clamp(s.jaw),round=clamp(s.round),wide=clamp(s.wide),smile=clamp(s.smile),frown=clamp(s.frown);
    return {width:31*(1-.42*round+.24*wide+.09*smile),height:2+20*jaw+5*round+3*smile,left:4*smile+3*clamp(s.smileR)-5*frown,right:4*smile+3*clamp(s.smileL)-5*frown,alpha:clamp(Math.max(jaw*3,round*2,wide*2,smile*2,frown*2,clamp(s.smileL)*2,clamp(s.smileR)*2))};
  }
+
+ // Phase 10: calibrated local replacements, no changes outside each patch.
+ function eyeInverse(u,v,p){
+   const blink=clamp(p.blink),gx=clamp(p.x,-1,1),gy=clamp(p.y,-1,1);
+   const edge=(1-smooth((Math.abs(u)-.70)/.30))*(1-smooth((Math.abs(v)-.78)/.22));
+   const iris=Math.exp(-5*u*u-8*v*v)*edge*(1-blink);
+   // Close towards the lower lid. The upper lash, not the pupil, becomes the final line.
+   const center=.13*blink, half=.46*(1-.90*blink);
+   const srcCenter=-.27*blink, lo=-.49,hi=.49;
+   let yy;
+   if(v<center-half)yy=-1+(v+1)*(lo+1)/Math.max(.01,center-half+1);
+   else if(v>center+half)yy=hi+(v-center-half)*(1-hi)/Math.max(.01,1-center-half);
+   else {const t=(v-center)/Math.max(.01,half);yy=srcCenter+t*(t<0?srcCenter-lo:hi-srcCenter);}
+   return [u-.16*gx*iris,mix(v,mix(v,yy,blink>.001?1:0),edge)-.11*gy*iris];
+ }
+ function refinedPatch(src,dst,w,h,p){
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+     const u=(x+.5)*2/w-1,v=(y+.5)*2/h-1,i=(y*w+x)*4;
+     const r=Math.hypot(u,v),coverage=1-smooth((r-.83)/.17);
+     if(p.kind==='mouth'){
+       // Inpaint the original lip from adjacent skin along the local normal.
+       const a=new Float64Array(4),b=new Float64Array(4);
+       sample(src,w,h,x,h*.13,a,0);sample(src,w,h,x,h*.87,b,0);
+       const t=smooth((v+.74)/1.48);
+       const clear=(1-smooth((Math.abs(u)-.79)/.19))*(1-smooth((Math.abs(v)-.24)/.45));
+       for(let k=0;k<3;k++)dst[i+k]=mix(a[k],b[k],t);
+       dst[i+3]=src[i+3]*clear;
+     }else{
+       const [a,b]=p.kind==='eye'?eyeInverse(u,v,p):inverse(u,v,{...p,brow:clamp(p.brow,-1,1)*.65});
+       sample(src,w,h,(a+1)*w/2-.5,(b+1)*h/2-.5,dst,i);
+       dst[i+3]*=coverage;
+     }
+   }
+   return dst;
+ }
  function quality(mode,slow){return mode==='high'?1:mode==='low'?.5:slow?.5:.75;}
  function scaledProfile(c,q){const n={...c};for(const k of ['cx','cy','rx','ry','neckTop','neckBottom','shift','pad','radius'])n[k]=c[k]*q;n.cols=Math.max(8,Math.round(c.cols*q));n.rows=Math.max(8,Math.round(c.rows*q));return n;}
  const signature=(state,extra)=>extra+'|'+['yaw','pitch','roll',...keys].map(k=>Math.round((state[k]||0)*100)).join(',');
- return {keys,signed,zero,tracking,blend,preset,step,inverse,patch,mouthShape,quality,scaledProfile,signature};
+ return {keys,signed,zero,tracking,blend,preset,step,inverse,patch,eyeInverse,refinedPatch,mouthShape,quality,scaledProfile,signature};
 };
 const createYunhengFaceRenderer=function rendererFactory(F){
  const profiles={
-  portrait:{eyes:[{x:272,y:279,a:-.32,w:64,h:35,side:'R'},{x:381,y:239,a:-.32,w:76,h:38,side:'L'}],brows:[{x:253,y:249,a:-.30,w:56,h:19,side:'R'},{x:378,y:207,a:-.30,w:72,h:22,side:'L'}],mouth:[349,344,-.30,1]},
-  full:{eyes:[{x:111,y:36,a:0,w:13,h:9,side:'R'},{x:129,y:35,a:0,w:13,h:9,side:'L'}],brows:[{x:111,y:31,a:0,w:12,h:5,side:'R'},{x:129,y:30,a:0,w:12,h:5,side:'L'}],mouth:[120,48,0,.13]}
+  portrait:{eyes:[{x:265,y:278,a:-.32,w:76,h:45,side:'R'},{x:378,y:237,a:-.32,w:86,h:46,side:'L'}],brows:[{x:253,y:249,a:-.30,w:56,h:19,side:'R'},{x:378,y:207,a:-.30,w:72,h:22,side:'L'}],mouth:{x:349,y:344,a:-.30,w:86,h:44,q:1}},
+  full:{eyes:[{x:111.5,y:36.7,a:-.12,w:14,h:10,side:'R'},{x:129,y:35.6,a:-.12,w:14,h:10,side:'L'}],brows:[{x:111,y:31,a:0,w:12,h:5,side:'R'},{x:129,y:30,a:0,w:12,h:5,side:'L'}],mouth:{x:120,y:48,a:0,w:14,h:9,q:.13}}
  };
  profiles.fallback=profiles.portrait;const sets={};
  function create(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c;}
  function make(source,p){const c=create(p.w,p.h),ctx=c.getContext('2d',{willReadFrequently:true});ctx.translate(p.w/2,p.h/2);ctx.rotate(-p.a);ctx.translate(-p.x,-p.y);ctx.drawImage(source,0,0);const out=create(p.w,p.h),o=out.getContext('2d');return {...p,src:ctx.getImageData(0,0,p.w,p.h).data,out,o,image:o.createImageData(p.w,p.h),key:''};}
- function init(view,source){const p=profiles[view];sets[view]={eyes:p.eyes.map(v=>make(source,v)),brows:p.brows.map(v=>make(source,v))};}
- function part(ctx,p,params){const values=Object.values(params).filter(v=>typeof v==='number');if(values.every(v=>Math.abs(v)<.01))return;const key=JSON.stringify(params);if(key!==p.key){F.patch(p.src,p.image.data,p.w,p.h,params);p.o.putImageData(p.image,0,0);p.key=key;}ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.drawImage(p.out,-p.w/2,-p.h/2);ctx.restore();}
- function mouth(ctx,view,s){const m=F.mouthShape(s);if(m.alpha<.015)return;const [x,y,a,q]=profiles[view].mouth;ctx.save();ctx.translate(x,y);ctx.rotate(a);ctx.scale(q,q);ctx.globalAlpha*=m.alpha;
-   // Original closed lip line sits inside the interpolated mouth shape.
-   const w=m.width,h=m.height;ctx.beginPath();ctx.moveTo(-w,-m.left);ctx.quadraticCurveTo(0,Math.min(0,-h*.16),w,-m.right);ctx.quadraticCurveTo(w*.7,h,0,h);ctx.quadraticCurveTo(-w*.7,h,-w,-m.left);ctx.fillStyle='#572d42';ctx.fill();ctx.strokeStyle='#a56770';ctx.lineWidth=.8;ctx.stroke();
-   if(h>6){ctx.clip();ctx.fillStyle='#fff4ee';ctx.beginPath();ctx.ellipse(0,0,w*.82,Math.min(5,h*.28),0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#c67c8c';ctx.beginPath();ctx.ellipse(0,h,w*.53,h*.39,0,0,Math.PI*2);ctx.fill();}ctx.restore();}
+ function init(view,source){const p=profiles[view];if(!p||!source)return;const m=make(source,p.mouth);F.refinedPatch(m.src,m.image.data,m.w,m.h,{kind:'mouth'});m.o.putImageData(m.image,0,0);sets[view]={eyes:p.eyes.map(v=>make(source,v)),brows:p.brows.map(v=>make(source,v)),mouth:m};}
+ function part(ctx,p,params){const values=Object.values(params).filter(v=>typeof v==='number');if(values.every(v=>Math.abs(v)<.01))return;const key=JSON.stringify(params);if(key!==p.key){F.refinedPatch(p.src,p.image.data,p.w,p.h,params);p.o.putImageData(p.image,0,0);p.key=key;}ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.drawImage(p.out,-p.w/2,-p.h/2);ctx.restore();}
+ function mouth(ctx,view,s){
+   const m=F.mouthShape(s),p=sets[view].mouth;if(m.alpha<.015)return;
+   const jaw=Math.max(0,Math.min(1,s.jaw||0)),round=Math.max(0,Math.min(1,s.round||0));
+   const w=Math.min(31,m.width*.91),h=Math.min(15,1.4+jaw*13+round*3),left=m.left*.55,right=m.right*.55;
+   // Replace the closed lip first; never draw a second mouth on top of it.
+   ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.globalAlpha*=m.alpha;ctx.drawImage(p.out,-p.w/2,-p.h/2);ctx.scale(p.q,p.q);
+   ctx.beginPath();ctx.moveTo(-w,-left);ctx.quadraticCurveTo(0,-h*.22,w,-right);
+   if(jaw<.10&&round<.15){ctx.strokeStyle='#69404a';ctx.lineWidth=1.6;ctx.lineCap='round';ctx.stroke();ctx.restore();return;}
+   ctx.quadraticCurveTo(w*.62,h*.72,0,h);ctx.quadraticCurveTo(-w*.62,h*.72,-w,-left);ctx.closePath();
+   ctx.fillStyle='#603641';ctx.fill();ctx.strokeStyle='#8e555d';ctx.lineWidth=.85;ctx.stroke();
+   if(h>5.5){ctx.clip();if(jaw>.25&&round<.65){ctx.fillStyle='#f5e8e1';ctx.beginPath();ctx.ellipse(0,-.25,w*.76,Math.min(3.2,h*.24),0,0,Math.PI*2);ctx.fill();}
+     ctx.fillStyle='#b96979';ctx.beginPath();ctx.ellipse(0,h*.98,w*.48,h*.34,0,0,Math.PI*2);ctx.fill();}
+   ctx.restore();
+ }
  function draw(view,ctx,s){const set=sets[view];if(!set)return;for(const p of set.brows)part(ctx,p,{kind:'brow',brow:s['brow'+p.side]||0});for(const p of set.eyes)part(ctx,p,{kind:'eye',blink:s['blink'+p.side]||0,x:s['gazeX'+p.side]||0,y:s['gazeY'+p.side]||0});mouth(ctx,view,s);}
  return {init,draw};
 };

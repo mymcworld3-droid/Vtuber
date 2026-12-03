@@ -4,3 +4,5 @@
 /dist/
 /__pycache__/
 /tests/__pycache__/
+
+/visual-results/

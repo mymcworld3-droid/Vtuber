@@ -1,7 +1,7 @@
-name: Stage 9 acceptance
+name: Stage 10 visual acceptance
 on:
   push:
-    branches: [main, 'phase9/**']
+    branches: [main, 'phase9/**', 'phase10/**']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -40,3 +40,9 @@ jobs:
       - run: pip install playwright==1.51.0 pillow==11.1.0
       - run: python -m playwright install --with-deps ${{ matrix.engine }}
       - run: python tests/browser_smoke.py ${{ matrix.engine }}
+      - run: python tests/visual_regression.py ${{ matrix.engine }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: yunheng-visual-${{ matrix.engine }}
+          path: visual-results/

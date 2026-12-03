@@ -81,7 +81,7 @@
     if(stationary){
       drawGroup('head');if(canOverlay)overlay(view,ctx);
     }else{
-      const q=face.quality(qualityMode,s.slow),key=face.signature(state,revision+'|'+q+'|'+Boolean(canOverlay)+'|'+physics.signature(motion,'head'));
+      const q=full?1:face.quality(qualityMode,s.slow),key=face.signature(state,revision+'|'+q+'|'+Boolean(canOverlay)+'|'+physics.signature(motion,'head'));
       const interval=qualityMode==='low'||s.slow?48:32;
       // Cache static/quantized frames. Cap expensive resampling to 30Hz,
       // but never reuse an older alignment or quality selection.

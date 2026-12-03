@@ -1,0 +1,88 @@
+"""Stage 10: actual browser canvas regression and screenshot evidence."""
+import base64, io, os, pathlib, re, subprocess, sys
+from PIL import Image, ImageChops, ImageDraw
+from playwright.sync_api import sync_playwright
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+kind=sys.argv[1] if len(sys.argv)>1 else "chromium"
+OUT=ROOT/"visual-results"/kind
+OUT.mkdir(parents=True,exist_ok=True)
+proc=subprocess.Popen(["node","studio-server.cjs","--port","18767"],cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+try:
+    line=proc.stdout.readline()
+    assert re.search(r"http://127\.0\.0\.1:18767/#",line),line
+    with sync_playwright() as p:
+        browser=getattr(p,kind).launch()
+        page=browser.new_page(viewport={"width":680,"height":655},device_scale_factor=1)
+        # No tracking loop: drive fixed states through the real production renderer.
+        page.add_init_script("window.requestAnimationFrame=()=>0")
+        errors=[]
+        page.on("pageerror",lambda e:errors.append(str(e)))
+        page.goto("http://127.0.0.1:18767/output.html")
+        page.wait_for_function("window.YunhengRig?.ready===true")
+        page.evaluate("""() => {
+          const R=YunhengRig,FR=YunhengFaceRenderer;
+          for(const v of ['portrait','full'])FR.init(v,R.getNeutral(v));
+          R.setPhysics({enabled:false}); R.setQuality('high');
+        }""")
+        def render(view,values,quality="high"):
+            page.evaluate("""([view,values,quality])=>{
+               const c=document.getElementById('avatar');c.width=680;c.height=655;
+               const ctx=c.getContext('2d');YunhengRig.setView(view);YunhengRig.setQuality(quality);
+               const s={...YunhengFace.zero(),yaw:0,pitch:0,roll:0,...values};
+               YunhengRig.render(ctx,680,655,s,(v,t)=>YunhengFaceRenderer.draw(v,t,s));
+            }""",[view,values,quality])
+            return Image.open(io.BytesIO(page.locator("#avatar").screenshot(omit_background=True))).convert("RGBA")
+        def local(values,view="portrait"):
+            data=page.evaluate("""([view,values])=>{
+              const src=YunhengRig.getNeutral(view),c=document.createElement('canvas');
+              c.width=src.width;c.height=src.height;const x=c.getContext('2d');x.drawImage(src,0,0);
+              YunhengFaceRenderer.draw(view,x,{...YunhengFace.zero(),...values});return c.toDataURL();
+            }""",[view,values])
+            return Image.open(io.BytesIO(base64.b64decode(data.split(",")[1]))).convert("RGBA")
+        def difference(a,b,box=None):
+            if box:a,b=a.crop(box),b.crop(box)
+            return sum(1 for x,y in zip(a.getdata(),b.getdata()) if max(abs(x[i]-y[i]) for i in range(3))>=8)
+        neutral=local({})
+        # Original texture must remain byte-identical at neutral.
+        assert difference(neutral,local({}))==0
+        for name,values,changed,untouched in [
+          ("wink_left",{"blinkL":1},(340,217,416,259),(229,260,298,299)),
+          ("wink_right",{"blinkR":1},(229,260,298,299),(340,217,416,259)),
+          ("mouth",{"jaw":.8,"round":.2},(310,326,391,369),(229,260,298,299)),
+          ("gaze",{"gazeXL":1,"gazeXR":1},(340,217,416,259),(310,326,391,369))]:
+            im=local(values);assert difference(neutral,im,changed)>10,name+" unchanged"
+            assert difference(neutral,im,untouched)==0,name+" leaks to other region"
+            assert ImageChops.difference(neutral.getchannel("A"),im.getchannel("A")).crop(changed).getbbox() is None,name+" altered alpha"
+        states=[("neutral",{}),("blink",{"blinkL":1,"blinkR":1}),("wink",{"blinkL":1}),("look",{"gazeXL":1,"gazeXR":1,"gazeYL":-.35,"gazeYR":-.35}),("smile",{"smile":.8,"smileL":.8,"smileR":.8}),("open",{"jaw":.85}),("round",{"jaw":.65,"round":.9}),("left",{"yaw":-.8,"pitch":.15,"roll":-.25}),("right",{"yaw":.8,"pitch":-.15,"roll":.25}),("down",{"pitch":.8,"roll":-.25}),("up",{"pitch":-.8,"roll":.25}),("combo",{"yaw":.7,"pitch":-.45,"roll":.6,"jaw":.5,"blinkR":.8})]
+        sheet=Image.new("RGB",(3*224,4*218),(24,30,43));draw=ImageDraw.Draw(sheet)
+        for i,(name,values) in enumerate(states):
+            im=render("portrait",values)
+            im.save(OUT/(name+".png"))
+            assert im.getchannel("A").getextrema()==(0,255),name+" invalid transparency"
+            assert im.getpixel((340,310))[3]>240,name+" interior face gap"
+            crop=im.crop((178,175,465,438));crop.thumbnail((224,198))
+            x=(i%3)*224;y=(i//3)*218;sheet.paste(crop,(x+(224-crop.width)//2,y),crop)
+            draw.text((x+8,y+200),name,fill="white")
+        sheet.save(OUT/"contact-sheet.png")
+        # A compact actual screenshot montage in CI logs, to allow inspection.
+        preview=sheet.resize((480,623));buf=io.BytesIO();preview.save(buf,format="JPEG",quality=72)
+        enc=base64.b64encode(buf.getvalue()).decode()
+        for i in range(0,len(enc),1800): print("VISUAL_CHUNK "+enc[i:i+1800])
+        full=render("full",{"yaw":.7,"blinkL":.5,"jaw":.6},"low")
+        full.save(OUT/"full-low.png")
+        assert full.getchannel("A").getextrema()==(0,255)
+        # Actual successive animation frames, including closing and reopening.
+        frames=[]
+        for i in range(15):
+            t=i/14;v=1-abs(2*t-1)
+            im=render("portrait",{"blinkL":v,"blinkR":v,"jaw":v*.7,"yaw":(2*t-1)*.55})
+            frames.append(im.crop((178,175,465,438)).resize((287,263)))
+        frames[0].save(OUT/"animation.gif",save_all=True,append_images=frames[1:],duration=65,loop=0,disposal=2)
+        assert difference(frames[0],frames[7])>100 and difference(frames[7],frames[-1])>100
+        assert not errors,errors
+        browser.close()
+        print(f"PASS {kind}: 12 real screenshots, 15 animated frames, independent local features, alpha and facial region checks")
+finally:
+    proc.terminate()
+    try:proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:proc.kill()

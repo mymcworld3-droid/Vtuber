@@ -81,3 +81,9 @@
 本機直播仍使用 `node studio-server.cjs`；不要把本機 relay 改綁公網。靜態展示可執行 `node scripts/build-static.cjs`，只發布 dist 內的白名單檔案至 HTTPS 靜態站。CI 產出可下載的靜態 artifact，並不自動部署。公開展示不包含本機 relay、SDK 或外部模型；OBS 跨程序同步需在直播電腦使用本機伺服器。正式 Cubism 授權仍須另外確認。
 
 驗收：`node --test tests/*.test.cjs`；安裝 `pip install playwright==1.51.0 pillow==11.1.0` 後，執行 `python -m playwright install chromium webkit`、`python tests/browser_smoke.py chromium`、`python tests/browser_smoke.py webkit`。瀏覽器驗收檢查實際 Canvas 與 PNG alpha、行動版寬度、雙頁狀態同步、特效模式和快捷鍵。WebKit 不等於實際 Safari；尚需在真實攝影機、OBS CEF、Safari/iOS、Android 與合法 Cubism Core/模型上人工驗收。無法以模擬結果代替真實設備效能。CI 未全數通過前不得更新主分支。
+
+## 第十階段：角色畫面精修
+
+以圖集原畫座標重新校正眼睛、縮小視線與眉毛局部變形幅度，閉眼朝下眼瞼收合並維持羽化邊界。嘴巴先使用鄰近膚色補去原閉嘴唇線，再繪製較小且連續的閉嘴、張嘴、圓嘴、微笑形狀。全身立繪頭部即使省電模式仍保留原始紋理解析度；網格極端限幅回報修正。原圖、角色風格及 Cubism 引擎不變。
+
+CI 每個 Chromium/WebKit 工作另執行 `python tests/visual_regression.py chromium`（或 webkit），實際瀏覽器畫布輸出 12 張姿勢 PNG、半身表情檢查、全身低畫質 PNG、15 幀 GIF。驗證五官互不干擾、透明度、臉部內部不透明與動畫變化。截圖產物可由 Actions 下載。此為有限姿勢測試，不等於逐幀美術人工審核、正式 Cubism rigging、實機攝影機或完整 OBS/Safari 驗收；原始全身素材解析度仍有限，極端側臉不可憑單張原畫重建。
