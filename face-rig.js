@@ -69,12 +69,12 @@ const createYunhengFace=function faceFactory(){
    const iris=Math.exp(-5*u*u-8*v*v)*edge*(1-blink);
    // Close towards the lower lid. The upper lash, not the pupil, becomes the final line.
    const center=.13*blink, half=.46*(1-.90*blink);
-   const srcCenter=-.27*blink, lo=-.49,hi=.49;
+   const srcCenter=-.27*blink, lo=-.46,hi=.46;
    let yy;
    if(v<center-half)yy=-1+(v+1)*(lo+1)/Math.max(.01,center-half+1);
    else if(v>center+half)yy=hi+(v-center-half)*(1-hi)/Math.max(.01,1-center-half);
    else {const t=(v-center)/Math.max(.01,half);yy=srcCenter+t*(t<0?srcCenter-lo:hi-srcCenter);}
-   return [u-.16*gx*iris,mix(v,mix(v,yy,blink>.001?1:0),edge)-.11*gy*iris];
+   return [u-.16*gx*iris,mix(v,yy,edge)-.11*gy*iris];
  }
  function refinedPatch(src,dst,w,h,p){
    for(let y=0;y<h;y++)for(let x=0;x<w;x++){

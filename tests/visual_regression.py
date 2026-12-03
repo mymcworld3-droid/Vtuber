@@ -45,6 +45,20 @@ try:
         neutral=local({})
         # Original texture must remain byte-identical at neutral.
         assert difference(neutral,local({}))==0
+        # Independent neutral reference: scale the precomposed original once.
+        # Compare the actual rendered mouth/eye crop, not just the same function twice.
+        ref=page.evaluate("""() => {
+          const c=document.createElement('canvas');c.width=680;c.height=655;
+          const x=c.getContext('2d'),scale=Math.min(680/580,655/620)*1.02;
+          x.translate(340,655*.51);x.scale(scale,scale);x.translate(-345,-328);
+          x.drawImage(YunhengRig.getNeutral('portrait'),0,0);return c.toDataURL();
+        }""")
+        reference=Image.open(io.BytesIO(base64.b64decode(ref.split(",")[1]))).convert("RGBA")
+        still=render("portrait",{})
+        assert difference(reference,still,(210,205,425,365))<=10,"visible neutral facial atlas seam"
+        # A tiny nonzero rotation must not reveal a different lip texture.
+        near=render("portrait",{"yaw":.001})
+        assert difference(still,near,(300,326,380,365))<240,"neutral-to-mesh mouth discontinuity"
         for name,values,changed,untouched in [
           ("wink_left",{"blinkL":1},(340,217,416,259),(229,260,298,299)),
           ("wink_right",{"blinkR":1},(229,260,298,299),(340,217,416,259)),

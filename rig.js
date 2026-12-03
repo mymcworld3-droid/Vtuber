@@ -32,7 +32,7 @@
         image.data.set(mesh.underpaint(bc.getImageData(0,0,b.width,b.height).data,hc.getImageData(0,0,h.width,h.height).data,b.width,b.height,profile));
         uc.putImageData(image,0,0);
         const headCtx=head.getContext('2d',{willReadFrequently:true}),outCtx=output.getContext('2d');
-        surfaces[name]={profile,head,headCtx,output,outCtx,under,frame:outCtx.createImageData(output.width,output.height),variants:{},cache:null,avg:0,slow:false,lastPerf:0,bodyCache:null,bodyVariants:{},bodySource:b};
+        surfaces[name]={profile,head,headCtx,output,outCtx,under,frame:outCtx.createImageData(output.width,output.height),variants:{},cache:null,avg:0,slow:false,lastPerf:0,bodyCache:null,bodyVariants:{},bodySource:b,headSource:h,faceSurface:makeCanvas(rig.width,rig.height),faceKey:null};
       }
       ready=true; document.dispatchEvent(new Event('yunheng-rig-ready'));
     } catch(error) { failed=true; document.dispatchEvent(new Event('yunheng-rig-error')); }
@@ -43,12 +43,12 @@
     ctx.save();ctx.strokeStyle='#70e9ff';ctx.lineWidth=1/scale;ctx.setLineDash([4/scale,3/scale]);ctx.strokeRect(p.x+e.x,p.y+e.y,p.w,p.h);ctx.setLineDash([]);ctx.fillStyle='#ffe6a0';ctx.beginPath();ctx.arc(p.pivot[0]+e.x,p.pivot[1]+e.y,3/scale,0,Math.PI*2);ctx.fill();ctx.restore();
   }
   function drawBody(ctx,rig,s,motion,drawGroup,pristine,now){
-    if(!pristine||!physics.active(motion,'body')){drawGroup('body');s.bodyCache=null;return;}
+    if(!pristine||!physics.active(motion,'body')){if(pristine)ctx.drawImage(s.bodySource,0,0);else drawGroup('body');s.bodyCache=null;return;}
     const q=qualityMode==='high'?1:qualityMode==='low'||s.slow?.5:.75,pad=12,key=physics.signature(motion,'body'),old=s.bodyCache;
     const interval=qualityMode==='low'||s.slow?85:55;
     if(!old||old.q!==q||old.revision!==revision||(old.key!==key&&now-old.at>=interval)){
       let v=s.bodyVariants[q];
-      if(!v){const w=Math.ceil((rig.width+2*pad)*q),h=Math.ceil((rig.height+2*pad)*q),input=makeCanvas(w,h),output=makeCanvas(w,h),ic=input.getContext('2d',{willReadFrequently:true}),oc=output.getContext('2d');ic.scale(q,q);ic.translate(pad,pad);for(const p of rig.layers.filter(p=>p.group==='body'))drawPart(ic,p);v=s.bodyVariants[q]={input,output,oc,pixels:ic.getImageData(0,0,w,h).data,frame:oc.createImageData(w,h)};}
+      if(!v){const w=Math.ceil((rig.width+2*pad)*q),h=Math.ceil((rig.height+2*pad)*q),input=makeCanvas(w,h),output=makeCanvas(w,h),ic=input.getContext('2d',{willReadFrequently:true}),oc=output.getContext('2d');ic.scale(q,q);ic.translate(pad,pad);ic.drawImage(s.bodySource,0,0);v=s.bodyVariants[q]={input,output,oc,pixels:ic.getImageData(0,0,w,h).data,frame:oc.createImageData(w,h)};}
       const cp=face.scaledProfile({...s.profile,pad,cols:16,rows:20},q);
       cp.extraOffset=(x,y)=>physics.offset(view,'body',x/q,y/q,motion).map(n=>n*q);
       const grid=mesh.makeGrid(v.input.width,v.input.height,{yaw:0,pitch:0,roll:0},cp);
@@ -78,8 +78,17 @@
     // At rest draw the native layers directly, preserving exact original pixels.
     // At nonzero pose composite head and expressions into one padded texture.
     const canOverlay=overlay&&!guides&&['face','eye_screen_left','eye_screen_right','brow_screen_left','brow_screen_right','mouth','hair_front'].every(id=>{const e=getEdit(id);return e.visible&&e.x===0&&e.y===0;});
+    // Composite registered artwork at its native integer pixel coordinates first.
+    // Sampling atlas rectangles separately at fractional screen scale exposes
+    // their artificial cut boundaries (especially the mouth rectangle).
+    function composedHead(){
+      if(!canOverlay||!face.keys.some(k=>Math.abs(state[k]||0)>=.005))return s.headSource;
+      const key=face.keys.map(k=>Math.round((state[k]||0)*100)).join(',');
+      if(s.faceKey!==key){const x=s.faceSurface.getContext('2d');x.setTransform(1,0,0,1,0,0);x.clearRect(0,0,s.faceSurface.width,s.faceSurface.height);x.drawImage(s.headSource,0,0);overlay(view,x);s.faceKey=key;}
+      return s.faceSurface;
+    }
     if(stationary){
-      drawGroup('head');if(canOverlay)overlay(view,ctx);
+      if(pristine&&!guides)ctx.drawImage(composedHead(),0,0);else{drawGroup('head');if(canOverlay)overlay(view,ctx);}
     }else{
       const q=full?1:face.quality(qualityMode,s.slow),key=face.signature(state,revision+'|'+q+'|'+Boolean(canOverlay)+'|'+physics.signature(motion,'head'));
       const interval=qualityMode==='low'||s.slow?48:32;
@@ -92,8 +101,7 @@
         const {input,output,ic,oc,frame,profile:cp}=v;
         ic.setTransform(1,0,0,1,0,0);ic.clearRect(0,0,input.width,input.height);
         ic.save();ic.scale(q,q);ic.translate(profile.pad,profile.pad);
-        for(const p of rig.layers.filter(p=>p.group==='head'))drawPart(ic,p,getEdit(p.id));
-        if(canOverlay)overlay(view,ic);ic.restore();
+        if(pristine)ic.drawImage(composedHead(),0,0);else{for(const p of rig.layers.filter(p=>p.group==='head'))drawPart(ic,p,getEdit(p.id));if(canOverlay)overlay(view,ic);}ic.restore();
         const grid=mesh.makeGrid(input.width,input.height,pose,{...cp,extraOffset:headMotion?(x,y)=>physics.offset(view,'head',x/q,y/q,motion).map(n=>n*q):null});
         mesh.warp(ic.getImageData(0,0,input.width,input.height).data,frame.data,input.width,input.height,grid);
         oc.putImageData(frame,0,0);
