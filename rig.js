@@ -115,6 +115,7 @@
   window.YunhengRig=api;
   document.addEventListener('DOMContentLoaded',()=>{
     const $=id=>document.getElementById(id),select=$('rigView'),part=$('rigPart'),x=$('rigX'),y=$('rigY'),visible=$('rigVisible'),status=$('rigStatus');
+    if(!select||!part||!x||!y||!visible||!status)return; // clean OBS output has no editor
     function refresh(){const rig=views[view];const previous=part.value;part.replaceChildren(...rig.layers.map(p=>{const o=document.createElement('option');o.value=p.id;o.textContent=partName(p.id);return o;}));if(rig.layers.some(p=>p.id===previous))part.value=previous;read();status.textContent=failed?'圖層載入失敗；使用舊版肖像。':ready?`${rig.layers.length} 個已對位圖層 · ${rig.width} × ${rig.height}`:'正在載入圖層素材…';}
     function read(){selected=part.value;const e=getEdit(selected);x.value=e.x;y.value=e.y;visible.checked=e.visible;$('rigXY').textContent=`X ${e.x} / Y ${e.y}`;}
     function write(){setEdit(part.value,{x:Number(x.value),y:Number(y.value),visible:visible.checked});read();}

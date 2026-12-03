@@ -1,0 +1,15 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');const http=require('node:http');const fs=require('node:fs');const os=require('node:os');const path=require('node:path');const {createServer}=require('../studio-server.cjs');
+test('actual loopback server: auth, latest-only relay, expiry, static allowlist',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'yunheng-test-'));fs.writeFileSync(path.join(dir,'output.html'),'<html>transparent</html>');fs.writeFileSync(path.join(dir,'private.txt'),'secret');let now=1000;const port=18765,token='a'.repeat(48),origin='http://127.0.0.1:'+port;
+ const {server}=createServer({port,token,root:dir,clock:()=>now});await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
+ try{const get=(p,options={})=>fetch(origin+p,{...options,headers:{'X-Studio-Token':token,...options.headers}});const post=(p,body)=>get(p,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ assert.equal((await fetch(origin+'/api/state')).status,401);assert.equal((await get('/api/state',{headers:{Origin:'https://other.test'}})).status,403);assert.equal((await get('/api/state',{method:'POST',body:'{}'})).status,403);
+ assert.equal((await get('/api/state')).status,200);assert.equal((await (await get('/api/state')).json()).packet,null);
+ assert.equal((await (await post('/api/state',{state:{yaw:5,blinkL:1},fx:{mode:'battle'},engine:'cubism',shared:true})).json()).seq,1);let r=(await (await get('/api/state')).json()).packet;assert.equal(r.snapshot.state.yaw,1);assert.equal(r.snapshot.state.blinkL,1);assert.equal(r.snapshot.engine,'cubism');assert.equal(r.snapshot.fx.mode,'battle');
+ await post('/api/state',{state:{yaw:-.4}});r=(await (await get('/api/state')).json()).packet;assert.equal(r.seq,2);assert.equal(r.snapshot.state.yaw,-.4);
+ await post('/api/stats',{fps:29,renderMs:5,syncMs:7,sampleMs:50,status:'同步中'});const response=await (await post('/api/state',{})).json();assert.equal(response.output.fps,29);assert.equal(response.output.sampleMs,50);
+ now+=1500;assert.equal((await (await get('/api/state')).json()).packet,null);now+=4000;assert.equal((await (await post('/api/state',{})).json()).output,null);
+ assert.equal((await get('/api/model')).status,200);assert.equal(await (await get('/api/model')).json(),null);assert.equal((await get('/api/model/0')).status,404);assert.equal((await get('/private.txt')).status,404);assert.equal((await get('/output.html')).status,200);assert.equal(await (await get('/output.html')).text(),'<html>transparent</html>');assert.equal((await post('/api/state',[])).status,400);assert.equal((await post('/api/state',{extra:'a'.repeat(17000)})).status,400);
+ const status=await new Promise((resolve,reject)=>{http.get(origin+'/api/state',{headers:{Host:'evil.test','X-Studio-Token':token}},r=>{r.resume();resolve(r.statusCode);}).on('error',reject);});assert.equal(status,403);
+ }finally{server.closeAllConnections();await new Promise(r=>server.close(r));fs.rmSync(dir,{recursive:true,force:true});}
+});
