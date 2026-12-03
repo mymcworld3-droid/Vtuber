@@ -1,0 +1,76 @@
+/* Phase 2: registered 2D layers on a common image-space coordinate system. */
+(() => {
+  'use strict';
+  const data = window.YUNHENG_RIG_DATA;
+  const atlas = new Image();
+  const views = data.views;
+  let view = 'portrait', ready = false, failed = false, selected = '', guides = false;
+  const edits = { portrait: {}, full: {} };
+  const neutral = {};
+  const getEdit = id => edits[view][id] || { x: 0, y: 0, visible: true };
+  const setEdit = (id, value) => { edits[view][id] = { ...getEdit(id), ...value }; };
+  const partName = id => ({torso:'身體底層',face:'臉與頸部',hair_front:'頭髮',hair_ornament:'髮飾',earring:'耳飾',eye_screen_left:'畫面左眼',eye_screen_right:'畫面右眼',brow_screen_left:'畫面左眉',brow_screen_right:'畫面右眉',mouth:'嘴部',sleeve_screen_left:'左袖',sleeve_screen_right:'右袖',arm_screen_left:'左臂',arm_screen_right:'右臂',belt:'腰帶',coat_tail_screen_left:'左側袍襬',coat_tail_screen_right:'右側袍襬',boot_screen_left:'左靴',boot_screen_right:'右靴',trousers:'長褲'})[id] || id;
+  function drawPart(ctx, p, edit={x:0,y:0,visible:true}) {
+    if (!edit.visible) return;
+    ctx.drawImage(atlas, ...p.rect, p.x+edit.x, p.y+edit.y, p.w,p.h);
+  }
+  atlas.onload = () => {
+    try {
+      for (const [name, rig] of Object.entries(views)) {
+        const canvas = document.createElement('canvas'); canvas.width=rig.width; canvas.height=rig.height;
+        const ctx=canvas.getContext('2d');
+        for(const p of rig.layers){if(p.rect[0]+p.rect[2]>atlas.width||p.rect[1]+p.rect[3]>atlas.height)throw Error('atlas bounds');drawPart(ctx,p);}
+        neutral[name]=canvas;
+      }
+      ready=true; document.dispatchEvent(new Event('yunheng-rig-ready'));
+    } catch(error) { failed=true; document.dispatchEvent(new Event('yunheng-rig-error')); }
+  };
+  atlas.onerror = () => { failed=true; document.dispatchEvent(new Event('yunheng-rig-error')); };
+  atlas.src=data.atlas;
+  function outline(ctx,p,e,scale) {
+    ctx.save();ctx.strokeStyle='#70e9ff';ctx.lineWidth=1/scale;ctx.setLineDash([4/scale,3/scale]);ctx.strokeRect(p.x+e.x,p.y+e.y,p.w,p.h);ctx.setLineDash([]);ctx.fillStyle='#ffe6a0';ctx.beginPath();ctx.arc(p.pivot[0]+e.x,p.pivot[1]+e.y,3/scale,0,Math.PI*2);ctx.fill();ctx.restore();
+  }
+  function render(ctx,w,h,state,overlay) {
+    if(!ready)return false;
+    const rig=views[view], full=view==='full';
+    const scale=full?Math.min((w-24)/rig.width,(h-20)/rig.height):Math.min(w/580,h/620)*1.02;
+    if(scale<=0)return true;
+    const time=performance.now()/1000;
+    ctx.save();
+    ctx.translate(w/2,h*(full?.5:.51)+Math.sin(time*2)*1.4);
+    ctx.scale(scale,scale);ctx.translate(full?-rig.width/2:-345,full?-rig.height/2:-328);
+    const drawGroup=group=>{for(const p of rig.layers.filter(p=>p.group===group))drawPart(ctx,p,getEdit(p.id));};
+    drawGroup('body');
+    const [px,py]=rig.pivot;
+    // A small original neck overlap sits behind the independently moving head. The
+    // rest pose remains the exact atlas reconstruction. No fabricated rear geometry.
+    const yaw=state.yaw||0,pitch=state.pitch||0,roll=state.roll||0;
+    const motion=Math.abs(yaw)+Math.abs(pitch)+Math.abs(roll);
+    if(motion>.03&&getEdit('face').visible&&getEdit('torso').visible){
+      const seam=full?[111,55,17,12]:[345,415,106,40];
+      ctx.drawImage(neutral[view],...seam,...seam);
+    }
+    if(guides){const p=rig.layers.find(p=>p.id===selected&&p.group==='body');if(p)outline(ctx,p,getEdit(p.id),scale);}
+    ctx.save();ctx.translate(px,py);ctx.translate(yaw*(full?1.5:7),pitch*(full?1:4));ctx.rotate(roll*(full?.045:.075));ctx.transform(1-Math.abs(yaw)*.018,0,yaw*.025,1,0,0);ctx.translate(-px,-py);
+    drawGroup('head');
+    // Legacy facial animation is registered in the same coordinate space. Disable
+    // it during individual-part alignment, otherwise overlays conceal edits.
+    if(overlay&&!guides&&['face','eye_screen_left','eye_screen_right','mouth'].every(id=>{const e=getEdit(id);return e.visible&&e.x===0&&e.y===0;}))overlay(view);
+    if(guides){const p=rig.layers.find(p=>p.id===selected&&p.group==='head');if(p)outline(ctx,p,getEdit(p.id),scale);}
+    ctx.restore();ctx.restore();return true;
+  }
+  const api={render,views,get ready(){return ready;},get failed(){return failed;},get view(){return view;},getNeutral:name=>neutral[name],getEdit,setEdit,setView:name=>{if(views[name])view=name;},setGuides:value=>{guides=!!value;},setSelected:id=>{selected=id;},reset:()=>{edits[view]={};},exportConfig:()=>({version:2,offsets:JSON.parse(JSON.stringify(edits))})};
+  window.YunhengRig=api;
+  document.addEventListener('DOMContentLoaded',()=>{
+    const $=id=>document.getElementById(id),select=$('rigView'),part=$('rigPart'),x=$('rigX'),y=$('rigY'),visible=$('rigVisible'),status=$('rigStatus');
+    function refresh(){const rig=views[view];const previous=part.value;part.replaceChildren(...rig.layers.map(p=>{const o=document.createElement('option');o.value=p.id;o.textContent=partName(p.id);return o;}));if(rig.layers.some(p=>p.id===previous))part.value=previous;read();status.textContent=failed?'圖層載入失敗；使用舊版肖像。':ready?`${rig.layers.length} 個已對位圖層 · ${rig.width} × ${rig.height}`:'正在載入圖層素材…';}
+    function read(){selected=part.value;const e=getEdit(selected);x.value=e.x;y.value=e.y;visible.checked=e.visible;$('rigXY').textContent=`X ${e.x} / Y ${e.y}`;}
+    function write(){setEdit(part.value,{x:Number(x.value),y:Number(y.value),visible:visible.checked});read();}
+    select.onchange=()=>{api.setView(select.value);refresh();};part.onchange=read;x.oninput=y.oninput=visible.onchange=write;
+    $('rigGuides').onchange=e=>api.setGuides(e.target.checked);
+    $('rigReset').onclick=()=>{api.reset();refresh();};
+    $('rigExport').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(api.exportConfig(),null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='yunheng-alignment.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+    $('rigImport').onchange=async e=>{try{const file=e.target.files?.[0];if(!file)return;if(file.size>100000)throw Error('檔案過大');const obj=JSON.parse(await file.text());if(obj.version!==2||!obj.offsets||typeof obj.offsets!=='object')throw Error('版本不符');const next={};for(const name of Object.keys(views)){next[name]={};for(const p of views[name].layers){const q=obj.offsets[name]?.[p.id];if(q===undefined)continue;if(!q||!Number.isFinite(q.x)||!Number.isFinite(q.y)||Math.abs(q.x)>30||Math.abs(q.y)>30||typeof q.visible!=='boolean')throw Error('座標超出範圍');next[name][p.id]={x:q.x,y:q.y,visible:q.visible};}}for(const name of Object.keys(views))edits[name]=next[name];refresh();status.textContent+=' · 已匯入校正';}catch(error){status.textContent='無法匯入：'+error.message;}finally{e.target.value='';}};
+    document.addEventListener('yunheng-rig-ready',refresh);document.addEventListener('yunheng-rig-error',refresh);refresh();
+  });
+})();

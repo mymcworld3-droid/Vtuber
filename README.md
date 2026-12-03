@@ -1,21 +1,21 @@
-# 雲珩 VTuber Studio
+# 雲珩 VTuber Studio｜Phase 2
 
-科技 × 修仙，銀紫髮、無眼鏡的虛擬形象。使用 Canvas 2D 與 MediaPipe Face Landmarker 實作瀏覽器端臉部動作追蹤原型。
+銀紫髮、無眼鏡，科技 × 修仙。分層 Canvas 2D 原型，並非 Live2D Cubism 模型。
 
-## 啟動
+## 使用
 
-```bash
-python3 -m http.server 8000
-```
+在專案根目錄執行 `python3 -m http.server 8000`，開啟 http://localhost:8000。公開網站需 HTTPS。首次啟動鏡頭需要網路下載 MediaPipe 模型。鏡頭影像在瀏覽器處理，不辨識身分。也可直接使用展示動作。
 
-開啟 http://localhost:8000 ，點擊「開啟鏡頭」並允許權限，偵測到臉部後校正中立姿勢。也可先使用展示模式。公開網站需使用 HTTPS。可在 GitHub Settings → Pages 選擇 Deploy from a branch、main、/(root) 啟用 GitHub Pages（此專案尚未代為啟用）。
+- 角色組裝與對位：切換半身／正面全身，選擇部件、調整 X/Y、顯示／隱藏及查看樞紐。支援 JSON 校正匯出、匯入與重設。
+- `assets/aligned-atlas.png`：28 個已對位可見圖層（半身 10、全身 18），每個圖層具有獨立 atlas rectangle、位置、尺寸及 pivot。
+- `assets/rig.json`：兩套原始立繪像素座標與圖層資料；`assets/rig-data.js` 是瀏覽器版本。
+- `assets/reference-parts.zip`：原本的 37 張參考拆件 PNG 與正面立繪。不同參考圖裁切部件無法直接無縫組裝，因此不直接用於動畫。
+- `rig.js`：獨立身體／頭部渲染、對位控制與相容舊追蹤參數。五官沿用第一階段的近似動畫，並非正式網格綁定。
 
-## 功能
+## 測試
 
-- 頭部轉向、傾斜、獨立眨眼、嘴型及微笑追蹤。
-- 動作幅度、平滑程度、背景切換及全螢幕。
-- 鏡頭影像在瀏覽器處理，不辨識身分、不上傳攝影機影像。首次追蹤須下載外部 MediaPipe 程式與模型。
+`node --test tests/rig.test.cjs`；另以像素比對驗證兩套圖層在零偏移下與切分底稿完全一致（透明區 RGB 不計）。全身底稿的靴間殘留白底已局部清理。尚未驗證實體鏡頭；本機 Chromium 的頁面導覽因環境限制未能完成端到端驗證。尚未部署。
 
-## 模型狀態
+## 限制
 
-目前 index.html 內嵌角色肖像，採用 2D 圖像變形，並非 Live2D Cubism 模型。完整正面立繪和 37 個拆件 PNG 尚未匯入 GitHub；拆件需對齊與補繪後才能進行正式網格綁定。尚未在真實攝影機上驗證。請勿將真人參考照片加入公開儲存庫。
+全身底稿 230×497、半身 680×655。切分只含可見像素，沒有正式補繪被遮擋區域、獨立眼球或髮絲物理、Cubism 網格。僅做小幅頭部姿勢，較大位移可能露出裁切邊緣。請勿將真人參考照片放進公開專案。
