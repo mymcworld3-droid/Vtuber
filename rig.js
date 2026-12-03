@@ -1,4 +1,4 @@
-/* Phase 3: continuous head mesh and registered 2D layers. */
+/* Phase 5: shared deformation and secondary motion. */
 (() => {
   'use strict';
   const data = window.YUNHENG_RIG_DATA;
@@ -6,7 +6,7 @@
   const views = data.views;
   let view = 'portrait', ready = false, failed = false, selected = '', guides = false;
   const edits = { portrait: {}, full: {} };
-  const neutral = {}, surfaces = {}, mesh = window.YunhengMesh, face=window.YunhengFace;let qualityMode='auto', revision=0;
+  const neutral = {}, surfaces = {}, mesh = window.YunhengMesh, face=window.YunhengFace;let qualityMode='auto', revision=0;const physics=window.YunhengPhysics,sim=physics.create();let physicsOptions={enabled:true,amount:1,wind:.15,breath:true};
   const makeCanvas=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c;};
   const getEdit = id => edits[view][id] || { x: 0, y: 0, visible: true };
   const setEdit = (id, value) => { edits[view][id] = { ...getEdit(id), ...value };revision++; };
@@ -32,7 +32,7 @@
         image.data.set(mesh.underpaint(bc.getImageData(0,0,b.width,b.height).data,hc.getImageData(0,0,h.width,h.height).data,b.width,b.height,profile));
         uc.putImageData(image,0,0);
         const headCtx=head.getContext('2d',{willReadFrequently:true}),outCtx=output.getContext('2d');
-        surfaces[name]={profile,head,headCtx,output,outCtx,under,frame:outCtx.createImageData(output.width,output.height),variants:{},cache:null,avg:0,slow:false,lastPerf:0};
+        surfaces[name]={profile,head,headCtx,output,outCtx,under,frame:outCtx.createImageData(output.width,output.height),variants:{},cache:null,avg:0,slow:false,lastPerf:0,bodyCache:null,bodyVariants:{}};
       }
       ready=true; document.dispatchEvent(new Event('yunheng-rig-ready'));
     } catch(error) { failed=true; document.dispatchEvent(new Event('yunheng-rig-error')); }
@@ -42,21 +42,37 @@
   function outline(ctx,p,e,scale) {
     ctx.save();ctx.strokeStyle='#70e9ff';ctx.lineWidth=1/scale;ctx.setLineDash([4/scale,3/scale]);ctx.strokeRect(p.x+e.x,p.y+e.y,p.w,p.h);ctx.setLineDash([]);ctx.fillStyle='#ffe6a0';ctx.beginPath();ctx.arc(p.pivot[0]+e.x,p.pivot[1]+e.y,3/scale,0,Math.PI*2);ctx.fill();ctx.restore();
   }
+  function drawBody(ctx,rig,s,motion,drawGroup,pristine,now){
+    if(!pristine||!physics.active(motion,'body')){drawGroup('body');s.bodyCache=null;return;}
+    const q=qualityMode==='high'?1:qualityMode==='low'||s.slow?.5:.75,pad=12,key=physics.signature(motion,'body'),old=s.bodyCache;
+    const interval=qualityMode==='low'||s.slow?85:55;
+    if(!old||old.q!==q||old.revision!==revision||(old.key!==key&&now-old.at>=interval)){
+      let v=s.bodyVariants[q];
+      if(!v){const w=Math.ceil((rig.width+2*pad)*q),h=Math.ceil((rig.height+2*pad)*q),input=makeCanvas(w,h),output=makeCanvas(w,h),ic=input.getContext('2d',{willReadFrequently:true}),oc=output.getContext('2d');ic.scale(q,q);ic.translate(pad,pad);for(const p of rig.layers.filter(p=>p.group==='body'))drawPart(ic,p);v=s.bodyVariants[q]={input,output,oc,pixels:ic.getImageData(0,0,w,h).data,frame:oc.createImageData(w,h)};}
+      const cp=face.scaledProfile({...s.profile,pad,cols:16,rows:20},q);
+      cp.extraOffset=(x,y)=>physics.offset(view,'body',x/q,y/q,motion).map(n=>n*q);
+      const grid=mesh.makeGrid(v.input.width,v.input.height,{yaw:0,pitch:0,roll:0},cp);
+      mesh.warp(v.pixels,v.frame.data,v.input.width,v.input.height,grid);v.oc.putImageData(v.frame,0,0);
+      s.bodyCache={q,revision,key,at:now,output:v.output};
+    }
+    const c=s.bodyCache;ctx.drawImage(c.output,-pad,-pad,c.output.width/c.q,c.output.height/c.q);
+  }
   function render(ctx,w,h,state,overlay) {
     if(!ready)return false;
     const rig=views[view], full=view==='full';
     const scale=full?Math.min((w-24)/rig.width,(h-20)/rig.height):Math.min(w/580,h/620)*1.02;
     if(scale<=0)return true;
-    const time=performance.now()/1000;
+    const now=performance.now(),s=surfaces[view];
+    const pristine=rig.layers.every(p=>{const e=getEdit(p.id);return e.visible&&e.x===0&&e.y===0;});
+    const motion=sim.update(now,state,{...physicsOptions,enabled:physicsOptions.enabled&&!guides&&pristine});
     ctx.save();
-    ctx.translate(w/2,h*(full?.5:.51)+Math.sin(time*2)*1.4);
+    ctx.translate(w/2,h*(full?.5:.51)+motion.breath*1.5*scale+motion.body*(full?2:5)*scale);
     ctx.scale(scale,scale);ctx.translate(full?-rig.width/2:-345,full?-rig.height/2:-328);
     const drawGroup=group=>{for(const p of rig.layers.filter(p=>p.group===group))drawPart(ctx,p,getEdit(p.id));};
-    drawGroup('body');
-    const s=surfaces[view], {profile,head,headCtx,output,outCtx,under,frame}=s;
-    const pose=mesh.normalize(state), stationary=mesh.isNeutral(pose)||guides;
-    const pristine=rig.layers.every(p=>{const e=getEdit(p.id);return e.visible&&e.x===0&&e.y===0;});
-    if(!stationary&&pristine)ctx.drawImage(under,0,0);
+    drawBody(ctx,rig,s,motion,drawGroup,pristine,now);
+    const {profile,head,under}=s;
+    const pose=mesh.normalize(state), headMotion=physics.active(motion,'head'), stationary=(mesh.isNeutral(pose)&&!headMotion)||guides;
+    if(!mesh.isNeutral(pose)&&!guides&&pristine)ctx.drawImage(under,0,0);
     if(guides){const p=rig.layers.find(p=>p.id===selected&&p.group==='body');if(p)outline(ctx,p,getEdit(p.id),scale);}
     // At rest draw the native layers directly, preserving exact original pixels.
     // At nonzero pose composite head and expressions into one padded texture.
@@ -64,10 +80,11 @@
     if(stationary){
       drawGroup('head');if(canOverlay)overlay(view,ctx);
     }else{
-      const q=face.quality(qualityMode,s.slow),key=face.signature(state,revision+'|'+q+'|'+Boolean(canOverlay)),now=performance.now();
+      const q=face.quality(qualityMode,s.slow),key=face.signature(state,revision+'|'+q+'|'+Boolean(canOverlay)+'|'+physics.signature(motion,'head'));
+      const interval=qualityMode==='low'||s.slow?48:32;
       // Cache static/quantized frames. Cap expensive resampling to 30Hz,
       // but never reuse an older alignment or quality selection.
-      if(!s.cache||s.cache.revision!==revision||s.cache.q!==q||(s.cache.key!==key&&now-s.cache.at>=32)){
+      if(!s.cache||s.cache.revision!==revision||s.cache.q!==q||(s.cache.key!==key&&now-s.cache.at>=interval)){
         const began=performance.now();
         let v=s.variants[q];
         if(!v){const w=Math.ceil(head.width*q),h=Math.ceil(head.height*q),input=makeCanvas(w,h),output=makeCanvas(w,h),ic=input.getContext('2d',{willReadFrequently:true}),oc=output.getContext('2d');v=s.variants[q]={input,output,ic,oc,frame:oc.createImageData(w,h),profile:face.scaledProfile(profile,q)};}
@@ -76,7 +93,7 @@
         ic.save();ic.scale(q,q);ic.translate(profile.pad,profile.pad);
         for(const p of rig.layers.filter(p=>p.group==='head'))drawPart(ic,p,getEdit(p.id));
         if(canOverlay)overlay(view,ic);ic.restore();
-        const grid=mesh.makeGrid(input.width,input.height,pose,cp);
+        const grid=mesh.makeGrid(input.width,input.height,pose,{...cp,extraOffset:headMotion?(x,y)=>physics.offset(view,'head',x/q,y/q,motion).map(n=>n*q):null});
         mesh.warp(ic.getImageData(0,0,input.width,input.height).data,frame.data,input.width,input.height,grid);
         oc.putImageData(frame,0,0);
         const elapsed=performance.now()-began;s.avg=s.avg?s.avg*.85+elapsed*.15:elapsed;
@@ -93,7 +110,7 @@
     if(guides){const p=rig.layers.find(p=>p.id===selected&&p.group==='head');if(p)outline(ctx,p,getEdit(p.id),scale);}
     ctx.restore();return true;
   }
-  const api={render,views,get ready(){return ready;},get failed(){return failed;},get view(){return view;},getNeutral:name=>neutral[name],getEdit,setEdit,setView:name=>{if(views[name])view=name;},setGuides:value=>{guides=!!value;},setSelected:id=>{selected=id;},setQuality:value=>{if(['auto','high','low'].includes(value)){qualityMode=value;revision++;for(const s of Object.values(surfaces)){s.avg=0;s.slow=false;s.cache=null;}}},reset:()=>{edits[view]={};revision++;},exportConfig:()=>({version:2,offsets:JSON.parse(JSON.stringify(edits))})};
+  const api={render,views,get ready(){return ready;},get failed(){return failed;},get view(){return view;},getNeutral:name=>neutral[name],getEdit,setEdit,setView:name=>{if(views[name]&&view!==name){view=name;sim.reset();revision++;}},setGuides:value=>{guides=!!value;sim.reset();revision++;},setSelected:id=>{selected=id;},setPhysics:o=>{physicsOptions={...physicsOptions,...o};sim.reset();revision++;},resetPhysics:()=>{sim.reset();revision++;},setQuality:value=>{if(['auto','high','low'].includes(value)){qualityMode=value;revision++;for(const s of Object.values(surfaces)){s.avg=0;s.slow=false;s.cache=null;}}},reset:()=>{edits[view]={};revision++;},exportConfig:()=>({version:2,offsets:JSON.parse(JSON.stringify(edits))})};
   window.YunhengRig=api;
   document.addEventListener('DOMContentLoaded',()=>{
     const $=id=>document.getElementById(id),select=$('rigView'),part=$('rigPart'),x=$('rigX'),y=$('rigY'),visible=$('rigVisible'),status=$('rigStatus');

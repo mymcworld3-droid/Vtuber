@@ -29,13 +29,13 @@ const createYunhengMesh = function meshFactory(){
       const vertices=[];
       for(let j=0;j<=c.rows;j++)for(let i=0;i<=c.cols;i++){
         const x=i*w/c.cols,y=j*h/c.rows,q=point(x-c.pad,y-c.pad,p,c);
-        vertices.push({x,y,X:q[0]+c.pad,Y:q[1]+c.pad});
+        const d=c.extraOffset?c.extraOffset(x-c.pad,y-c.pad):[0,0];vertices.push({x,y,X:q[0]+c.pad+d[0]*factor,Y:q[1]+c.pad+d[1]*factor});
       }
       if(triangles.every(ids=>area(...ids.map(i=>vertices[i]))>=minArea))return {vertices,triangles,factor,pose:p};
       factor*=.8;p={yaw:requested.yaw*factor||0,pitch:requested.pitch*factor||0,roll:requested.roll*factor||0};p=normalize(p);
     }
     // A pathological input still produces a valid identity mesh.
-    return makeGrid(w,h,{yaw:0,pitch:0,roll:0},c);
+    return makeGrid(w,h,{yaw:0,pitch:0,roll:0},{...c,extraOffset:null});
   }
   // Shared vertices + inverse triangle sampling in destination pixel space.
   // Premultiplied interpolation avoids black fringes and clip-edge cracks.
