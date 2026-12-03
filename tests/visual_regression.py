@@ -1,5 +1,5 @@
 """Stage 10: actual browser canvas regression and screenshot evidence."""
-import base64, io, os, pathlib, re, subprocess, sys
+import base64, io, os, pathlib, re, subprocess, sys, json
 from PIL import Image, ImageChops, ImageDraw
 from playwright.sync_api import sync_playwright
 ROOT=pathlib.Path(__file__).resolve().parents[1]
@@ -78,7 +78,10 @@ try:
             x=(i%3)*224;y=(i//3)*218;sheet.paste(crop,(x+(224-crop.width)//2,y),crop)
             draw.text((x+8,y+200),name,fill="white")
         # Export actual independent texture surfaces with their native alpha.
-        local({"jaw":.85,"smile":.35})
+        for view in ['portrait','full']:
+            local({"jaw":.85,"smile":.35,"blinkL":.4,"blinkR":.4,"gazeXL":.5,"gazeXR":.5},view)
+        manifest=page.evaluate("""() => Object.fromEntries(['portrait','full'].map(v=>[v,{...YunhengRig.getMaterialInfo(v),...YunhengFaceRenderer.getLayerInfo(v)}]))""")
+        (OUT/"layer-manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf-8")
         layers=page.evaluate("""() => {
           const out={};for(const view of ['portrait','full']){
             const r=YunhengRig.getMaterialLayers(view),f=YunhengFaceRenderer.getLayers(view);
@@ -89,12 +92,20 @@ try:
         parts=OUT/"parts"
         parts.mkdir(exist_ok=True)
         for key in required:
-            assert "portrait_"+key in layers,key
+            for view in ["portrait","full"]:
+                assert view+"_"+key in layers,key
+                assert key in manifest[view],key+" missing transform"
         for key,data in layers.items():
             im=Image.open(io.BytesIO(base64.b64decode(data.split(",")[1]))).convert("RGBA")
             im.save(parts/(key+".png"))
             if key.startswith("portrait_") and key[9:] in required:
                 assert im.getchannel("A").getbbox() is not None,key+" empty"
+        # Animated eyelid masks must be independently populated on each eye.
+        for side in ['L','R']:
+            for name in ['upperLid','lowerLid','aperture']:
+                key="portrait_eye"+side+"_animated_"+name
+                im=Image.open(parts/(key+".png"))
+                assert im.getchannel("A").getbbox() is not None,key
         # The visible source parts are a lossless, nonoverlapping partition.
         exact=page.evaluate("""() => {
           const R=YunhengRig;

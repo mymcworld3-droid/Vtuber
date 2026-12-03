@@ -127,7 +127,15 @@ const createYunhengFace=function faceFactory(){
  function quality(mode,slow){return mode==='high'?1:mode==='low'?.5:slow?.5:.75;}
  function scaledProfile(c,q){const n={...c};for(const k of ['cx','cy','rx','ry','neckTop','neckBottom','shift','pad','radius'])n[k]=c[k]*q;n.cols=Math.max(8,Math.round(c.cols*q));n.rows=Math.max(8,Math.round(c.rows*q));return n;}
  const signature=(state,extra)=>extra+'|'+['yaw','pitch','roll',...keys].map(k=>Math.round((state[k]||0)*100)).join(',');
- return {keys,signed,zero,tracking,blend,preset,step,inverse,patch,eyeInverse,refinedPatch,eyeGeometry,eyeLayers,splitPatch,mouthShape,quality,scaledProfile,signature};
+ function animatedEyeLayers(pixels,w,h,g,blink){
+ const result=Object.fromEntries(['upperLid','lowerLid','aperture','occluder'].map(k=>[k,new Uint8ClampedArray(pixels.length)]));
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;if(!pixels[i+3])continue;
+  const X=x+.5,Y=y+.5,[u,v]=eyeInverse(X*2/w-1,Y*2/h-1,{blink,x:0,y:0}),sx=(u+1)*w/2,sy=(v+1)*h/2;
+  const k=g.hair.some(p=>inside(X,Y,p))?'occluder':inside(sx,sy,g.ap)?'aperture':sy<g.iris[1]?'upperLid':'lowerLid';
+  result[k].set(pixels.subarray(i,i+4),i);
+ }return result;
+ }
+ return {keys,signed,zero,tracking,blend,preset,step,inverse,patch,eyeInverse,refinedPatch,eyeGeometry,eyeLayers,animatedEyeLayers,splitPatch,mouthShape,quality,scaledProfile,signature};
 };
 const createYunhengFaceRenderer=function rendererFactory(F){
  const profiles={
@@ -139,18 +147,23 @@ const createYunhengFaceRenderer=function rendererFactory(F){
  function make(source,p){const c=create(p.w,p.h),ctx=c.getContext('2d',{willReadFrequently:true});ctx.translate(p.w/2,p.h/2);ctx.rotate(-p.a);ctx.translate(-p.x,-p.y);ctx.drawImage(source,0,0);const out=create(p.w,p.h),o=out.getContext('2d');return {...p,src:ctx.getImageData(0,0,p.w,p.h).data,out,o,image:o.createImageData(p.w,p.h),key:''};}
  function texture(w,h,pixels){const c=create(w,h),x=c.getContext('2d'),im=x.createImageData(w,h);im.data.set(pixels);x.putImageData(im,0,0);return c;}
  function eye(source,p,view){const e=make(source,p),g=F.eyeGeometry[(view==='full'?'full':'portrait')+p.side],layers=F.eyeLayers(e.src,e.w,e.h,g);
-   e.geometry=g;e.layers=Object.fromEntries(Object.entries(layers).map(([k,v])=>[k,texture(e.w,e.h,v)]));e.gaze=create(e.w,e.h);e.gazeCtx=e.gaze.getContext('2d');return e;}
+   e.geometry=g;e.hairPixels=layers.hairOccluder;e.layers=Object.fromEntries(Object.entries(layers).map(([k,v])=>[k,texture(e.w,e.h,v)]));e.animated=Object.fromEntries(['upperLid','lowerLid','aperture','occluder'].map(k=>[k,create(e.w,e.h)]));e.gaze=create(e.w,e.h);e.gazeCtx=e.gaze.getContext('2d');return e;}
  function init(view,source){const p=profiles[view];if(!p||!source)return;const m=make(source,p.mouth);F.refinedPatch(m.src,m.image.data,m.w,m.h,{kind:'mouth'});m.o.putImageData(m.image,0,0);sets[view]={eyes:p.eyes.map(v=>eye(source,v,view)),brows:p.brows.map(v=>make(source,v)),mouth:m};}
  function gaze(p,params){
    const c=p.gazeCtx,g=p.geometry,l=p.layers,blink=Math.max(0,Math.min(1,params.blink||0));
    const strength=(1-blink)**2,dx=(params.x||0)*p.w*.075,dy=(params.y||0)*p.h*.075;
    c.clearRect(0,0,p.w,p.h);c.save();c.beginPath();g.ap.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.closePath();c.clip();
    c.drawImage(l.skin,0,0);c.drawImage(l.sclera,0,0);
-   c.drawImage(l.iris,dx,dy);c.drawImage(l.pupil,dx,dy);c.restore();
-   c.drawImage(l.hairOccluder,0,0);
+   c.drawImage(l.iris,dx,dy);c.drawImage(l.pupil,dx,dy);c.drawImage(l.hairOccluder,0,0);c.restore();
    return strength;
  }
- function part(ctx,p,params){const values=Object.values(params).filter(v=>typeof v==='number');if(values.every(v=>Math.abs(v)<.01))return;const key=JSON.stringify(params);if(key!==p.key){F.refinedPatch(p.src,p.image.data,p.w,p.h,p.geometry?{...params,x:0,y:0}:params);p.o.putImageData(p.image,0,0);if(p.geometry){p.o.drawImage(p.layers.hairOccluder,0,0);if(Math.abs(params.x)+Math.abs(params.y)>.015){const a=gaze(p,params);p.o.save();p.o.globalAlpha=a*Math.min(1,Math.hypot(params.x,params.y)*1.5);p.o.drawImage(p.gaze,0,0);p.o.restore();}}p.key=key;}ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.drawImage(p.out,-p.w/2,-p.h/2);ctx.restore();}
+ function part(ctx,p,params){const values=Object.values(params).filter(v=>typeof v==='number');if(values.every(v=>Math.abs(v)<.01))return;const key=JSON.stringify(params);if(key!==p.key){F.refinedPatch(p.src,p.image.data,p.w,p.h,p.geometry?{...params,x:0,y:0}:params);
+ if(p.geometry){
+  const pixels=p.image.data;for(let i=0;i<pixels.length;i+=4)if(p.hairPixels[i+3]){pixels[i]=p.src[i];pixels[i+1]=p.src[i+1];pixels[i+2]=p.src[i+2];}
+  const parts=F.animatedEyeLayers(pixels,p.w,p.h,p.geometry,params.blink||0);p.o.clearRect(0,0,p.w,p.h);
+  for(const [name,data] of Object.entries(parts)){const c=p.animated[name],x=c.getContext('2d'),im=x.createImageData(p.w,p.h);im.data.set(data);x.putImageData(im,0,0);p.o.drawImage(c,0,0);}
+  if(Math.abs(params.x)+Math.abs(params.y)>.015){const a=gaze(p,params);p.o.save();p.o.globalAlpha=a*Math.min(1,Math.hypot(params.x,params.y)*1.5);p.o.drawImage(p.gaze,0,0);p.o.restore();}
+ }else p.o.putImageData(p.image,0,0);p.key=key;}ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.drawImage(p.out,-p.w/2,-p.h/2);ctx.restore();}
  function mouth(ctx,view,s){
    const m=F.mouthShape(s),p=sets[view].mouth;if(m.alpha<.015)return;
    const jaw=Math.max(0,Math.min(1,s.jaw||0)),round=Math.max(0,Math.min(1,s.round||0));
@@ -170,7 +183,10 @@ const createYunhengFaceRenderer=function rendererFactory(F){
    for(const name of ['cavity','teeth','tongue','upperLip','lowerLip'])ctx.drawImage(p.layers[name],-p.w/2,-p.h/2,p.w,p.h);ctx.restore();
  }
  function draw(view,ctx,s){const set=sets[view];if(!set)return;for(const p of set.brows)part(ctx,p,{kind:'brow',brow:s['brow'+p.side]||0});for(const p of set.eyes)part(ctx,p,{kind:'eye',blink:s['blink'+p.side]||0,x:s['gazeX'+p.side]||0,y:s['gazeY'+p.side]||0});mouth(ctx,view,s);}
- function getLayers(view){const s=sets[view];if(!s)return {};const out={};for(const p of s.eyes)for(const [k,c] of Object.entries(p.layers))out['eye'+p.side+'_'+k]=c;for(const p of s.brows)out['brow'+p.side]=texture(p.w,p.h,p.src);out.mouth_skin=s.mouth.out;for(const [k,c] of Object.entries(s.mouth.layers||{}))out['mouth_'+k]=c;return out;}
- return {init,draw,getLayers};
+ function getLayers(view){const s=sets[view];if(!s)return {};const out={};for(const p of s.eyes){for(const [k,c] of Object.entries(p.layers))out['eye'+p.side+'_'+k]=c;for(const [k,c] of Object.entries(p.animated))out['eye'+p.side+'_animated_'+k]=c;}for(const p of s.brows)out['brow'+p.side]=texture(p.w,p.h,p.src);out.mouth_skin=s.mouth.out;for(const [k,c] of Object.entries(s.mouth.layers||{}))out['mouth_'+k]=c;return out;}
+ function getLayerInfo(view){const s=sets[view];if(!s)return {};const out={};function add(name,p,c,kind){out[name]={center:[p.x,p.y],rotation:p.a,drawSize:[p.w,p.h],textureSize:[c.width,c.height],kind};}
+ for(const p of s.eyes){for(const [k,c] of Object.entries(p.layers))add('eye'+p.side+'_'+k,p,c,'source');for(const [k,c] of Object.entries(p.animated))add('eye'+p.side+'_animated_'+k,p,c,'animated');}
+ for(const p of s.brows)add('brow'+p.side,p,{width:p.w,height:p.h},'source');add('mouth_skin',s.mouth,s.mouth.out,'reconstructed');for(const [k,c] of Object.entries(s.mouth.layers||{}))add('mouth_'+k,s.mouth,c,'animated');return out;}
+ return {init,draw,getLayers,getLayerInfo};
 };
 if(typeof module!=='undefined'&&module.exports)module.exports=createYunhengFace();else{window.YunhengFace=createYunhengFace();window.YunhengFaceRenderer=createYunhengFaceRenderer(window.YunhengFace);}
