@@ -1,7 +1,7 @@
 /* Local-only OBS relay. Node.js >= 18, no dependencies. */
 'use strict';
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const P=require('./live-protocol.js'),Cubism=require('./cubism-bridge.js').core;
+const E=require('./rig-editor-core.js'),P=require('./live-protocol.js'),Cubism=require('./cubism-bridge.js').core;
 const staticFiles=new Set(['index.html','output.html','live-protocol.js','live-client.js','output.js','rig.js','head-mesh.js','face-rig.js','rig-editor.html','rig-editor-core.js','rig-editor.js','voice-rig.js','physics-rig.js','cultivation-fx.js','cubism-bridge.js','assets/rig-data.js','assets/rig.json','assets/aligned-atlas.png','assets/reference-parts.zip','vendor/live2dcubismcore.min.js']);
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.zip':'application/zip','.moc3':'application/octet-stream'};
 function modelCatalog(manifest){
@@ -16,10 +16,11 @@ function modelCatalog(manifest){
 function createServer({port=8765,token=crypto.randomBytes(24).toString('hex'),manifest=null,root=__dirname,clock=Date.now}={}){
  if(!/^[a-f0-9]{48}$/.test(token))throw Error('Invalid token');
  const relay=P.relay(),catalog=modelCatalog(manifest),hosts=new Set(['127.0.0.1:'+port,'localhost:'+port]);
+ let rigId=0,rigConfig=null;
  function json(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(value));}
  function file(res,name){const st=fs.statSync(name);if(!st.isFile())return json(res,404,{error:'not found'});res.writeHead(200,{'Content-Type':mime[path.extname(name)]||'application/octet-stream','Content-Length':st.size,'Cache-Control':'no-store'});const stream=fs.createReadStream(name);stream.on('error',()=>res.destroy());res.on('close',()=>stream.destroy());stream.pipe(res);}
  function validToken(x){return typeof x==='string'&&/^[a-f0-9]{48}$/.test(x)&&crypto.timingSafeEqual(Buffer.from(x),Buffer.from(token));}
- async function body(req){let size=0,parts=[];for await(const c of req){size+=c.length;if(size>16384)throw Error('body too large');parts.push(c);}const x=JSON.parse(Buffer.concat(parts).toString('utf8'));if(!x||typeof x!=='object'||Array.isArray(x))throw Error('invalid object');return x;}
+ async function body(req,limit=16384){let size=0,parts=[];for await(const c of req){size+=c.length;if(size>limit)throw Error('body too large');parts.push(c);}const x=JSON.parse(Buffer.concat(parts).toString('utf8'));if(!x||typeof x!=='object'||Array.isArray(x))throw Error('invalid object');return x;}
  const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Cross-Origin-Resource-Policy','same-origin');res.setHeader('X-Frame-Options','DENY');res.setHeader('Permissions-Policy','camera=(self), microphone=(), geolocation=()');
   if(!hosts.has(req.headers.host))return json(res,403,{error:'loopback host required'});
@@ -30,6 +31,8 @@ function createServer({port=8765,token=crypto.randomBytes(24).toString('hex'),ma
    if(p.startsWith('/api/')){
     if(!validToken(req.headers['x-studio-token']))return json(res,401,{error:'token required'});
     if(req.method==='POST'&&req.headers.origin!=='http://'+req.headers.host)return json(res,403,{error:'origin required'});
+    if(p==='/api/rig'&&req.method==='POST'){const config=E.validate(await body(req,2*1024*1024));rigConfig=config;return json(res,200,{id:++rigId});}
+    if(p==='/api/rig'&&req.method==='GET')return json(res,200,{id:rigId,config:rigConfig});
     if(p==='/api/state'&&req.method==='POST'){const b=await body(req);return json(res,200,{seq:relay.publish(b,clock()),output:relay.status(clock())});}
     if(p==='/api/state'&&req.method==='GET')return json(res,200,{packet:relay.read(now)});
     if(p==='/api/stats'&&req.method==='POST'){relay.report(await body(req),clock());return json(res,200,{ok:true});}

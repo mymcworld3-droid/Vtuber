@@ -8,7 +8,7 @@ const createStudioProtocol=function coreFactory(){
  function state(s){return Object.fromEntries(keys.map(k=>[k,clamp(s?.[k],signed.has(k)?-1:0,1)]));}
  function snapshot(x={}){
   const f=x.fx||{},p=x.physics||{},c=x.cubism||{};
-  return {state:state(x.state),engine:pick(x.engine,['yunheng','cubism'],'yunheng'),shared:!!x.shared,view:pick(x.view,['portrait','full'],'portrait'),quality:quality(x.quality),performance:pick(x.performance,['auto','low','fast'],'auto'),
+  return {rigId:Math.floor(clamp(x.rigId,0,Number.MAX_SAFE_INTEGER)),state:state(x.state),engine:pick(x.engine,['yunheng','cubism'],'yunheng'),shared:!!x.shared,view:pick(x.view,['portrait','full'],'portrait'),quality:quality(x.quality),performance:pick(x.performance,['auto','low','fast'],'auto'),
    sampleAt:clamp(x.sampleAt,0,Number.MAX_SAFE_INTEGER),tracking:!!x.tracking,source:pick(x.source,['camera','demo','idle'],'idle'),burst:clamp(x.burst,0,Number.MAX_SAFE_INTEGER),expression:typeof x.expression==='string'?x.expression.slice(0,120):'',
    fx:{mode:pick(f.mode,['daily','tech','battle'],'daily'),enabled:bool(f.enabled),intensity:clamp(f.intensity,0,1,.85),quality:quality(f.quality),reduced:bool(f.reduced,false)},
    physics:{enabled:bool(p.enabled),breath:bool(p.breath),amount:clamp(p.amount,0,1.5,1),wind:clamp(p.wind,0,1,.15)},

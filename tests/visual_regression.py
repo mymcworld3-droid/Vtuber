@@ -22,7 +22,7 @@ try:
         page.evaluate("""() => {
           const R=YunhengRig,FR=YunhengFaceRenderer;
           for(const v of ['portrait','full'])FR.init(v,R.getNeutral(v));
-          R.setPhysics({enabled:false}); R.setQuality('high');
+          R.setUpperConfig(false); R.setPhysics({enabled:false}); R.setQuality('high');
         }""")
         def render(view,values,quality="high"):
             page.evaluate("""([view,values,quality])=>{

@@ -83,6 +83,31 @@
     }
     const c=s.bodyCache;ctx.drawImage(c.output,-pad,-pad,c.output.width/c.q,c.output.height/c.q);
   }
+  let upper=null,upperPalette=null,upperCache=null,upperSpring=null,upperLast=0,upperGrid=null;
+  function setUpperConfig(raw){const E=window.YunhengRigEditor;if(!E)return false;const next=raw===false?null:E.validate(raw||E.defaults());upper=next;upperPalette=upper?upper.vertices.map((_,i)=>E.weights(upper,i)):null;upperCache=null;upperGrid=null;upperSpring=E.spring();upperLast=0;revision++;return true;}
+  function renderUpper(ctx,scale,state,motion,now,attached){
+    const E=window.YunhengRigEditor,s=surfaces.portrait,F=window.YunhengFaceRenderer;
+    const q=qualityMode==='high'?1:qualityMode==='low'||s.slow?.5:.75;
+    const channels={hairRoot:'hair',hairL1:'strandL',hairL2:'strandL',hairR1:'strandR',hairR2:'strandR',earring1:'earring',earring2:'earring',sleeveL:'sleeveL',armL:'sleeveL',sleeveR:'sleeveR',armR:'sleeveR',tailL1:'tailL',tailL2:'tailL',tailR1:'tailR',tailR2:'tailR'};
+    const dynamic=physicsOptions.enabled?upperSpring.step(upper,now/1000,upperLast?Math.min(.05,(now-upperLast)/1000):0):{};upperLast=now;
+    if(physicsOptions.enabled&&upper.physics)for(const [id,k] of Object.entries(channels))dynamic[id]=(dynamic[id]||0)+(motion[k]||0)*(id.endsWith('2')?8:5);
+    const clean=E.expression(state),key=face.signature(clean,revision+'|'+q+'|'+JSON.stringify(Object.entries(dynamic).map(([k,v])=>[k,Math.round(v*5)])));
+    if(!upperCache||upperCache.revision!==revision||upperCache.q!==q||(upperCache.key!==key&&now-upperCache.at>=(q===.5?48:32))){
+      const began=performance.now(),W=Math.ceil(E.W*q),H=Math.ceil(E.H*q);
+      let v=upperCache?.q===q?upperCache:null;
+      if(!v){const input=makeCanvas(W,H),output=makeCanvas(W,H),native=makeCanvas(E.W,E.H);v={input,output,native,ic:input.getContext('2d',{willReadFrequently:true}),oc:output.getContext('2d'),nc:native.getContext('2d'),q};v.frame=v.oc.createImageData(W,H);}
+      v.nc.clearRect(0,0,E.W,E.H);v.nc.drawImage(neutral.portrait,0,0);F.draw('portrait',v.nc,clean);v.ic.clearRect(0,0,W,H);v.ic.drawImage(v.native,0,0,W,H);
+      upperGrid=E.grid(upper,clean,dynamic,upperPalette);const sx=W/E.W,sy=H/E.H,g={triangles:upperGrid.triangles,vertices:upperGrid.vertices.map(p=>({x:p.x*sx,y:p.y*sy,X:p.X*sx,Y:p.Y*sy}))};
+      mesh.warp(v.ic.getImageData(0,0,W,H).data,v.frame.data,W,H,g);v.oc.putImageData(v.frame,0,0);
+      const elapsed=performance.now()-began;s.avg=s.avg?s.avg*.85+elapsed*.15:elapsed;if(qualityMode==='auto'){if(s.avg>25)s.slow=true;else if(s.avg<10)s.slow=false;}
+      upperCache={...v,key,revision,at:now};
+    }
+    ctx.drawImage(upperCache.output,0,0,E.W,E.H);
+    if(attached)attached(ctx,'portrait',s.bodySource,now);
+    if(showBones&&upperGrid){ctx.save();ctx.lineWidth=1.3/scale;ctx.strokeStyle='#55f1df';ctx.fillStyle='#fff2a8';const j=upperGrid.joints;for(const b of upper.bones){if(b.parent){ctx.beginPath();ctx.moveTo(...j[b.parent]);ctx.lineTo(...j[b.id]);ctx.stroke();}ctx.beginPath();ctx.arc(...j[b.id],2/scale,0,Math.PI*2);ctx.fill();}ctx.restore();}
+    const status=document.getElementById('meshLimit');if(status)status.textContent='半身 '+upper.bones.length+' 骨 · '+Math.round(upperGrid.factor*100)+'%';
+    const perf=document.getElementById('meshPerf');if(perf&&now-s.lastPerf>500){perf.textContent='骨骼蒙皮 '+Math.round(q*100)+'% · '+s.avg.toFixed(1)+' ms';s.lastPerf=now;}
+  }
   function render(ctx,w,h,state,overlay,attached) {
     if(!ready)return false;
     const rig=views[view], full=view==='full';
@@ -94,6 +119,7 @@
     ctx.save();
     ctx.translate(w/2,h*(full?.5:.51)+motion.breath*1.5*scale+motion.body*(full?2:5)*scale);
     ctx.scale(scale,scale);ctx.translate(full?-rig.width/2:-345,full?-rig.height/2:-328);
+    if(!full&&upper&&pristine&&!guides){renderUpper(ctx,scale,state,motion,now,attached);ctx.restore();return true;}
     const drawGroup=group=>{for(const p of rig.layers.filter(p=>p.group===group))drawPart(ctx,p,getEdit(p.id));};
     drawBody(ctx,rig,s,motion,drawGroup,pristine,now);
     if(attached&&pristine&&!guides)attached(ctx,view,s.bodySource,now);
@@ -152,7 +178,7 @@
     }
     ctx.restore();return true;
   }
-  const api={render,views,get ready(){return ready;},get failed(){return failed;},get view(){return view;},getNeutral:name=>neutral[name],setShowBones:on=>{showBones=!!on;},getSkeleton:name=>mesh.skeleton(name),getBonePose:(name,pose,motion)=>mesh.boneMatrices(name,pose,motion).joints,getPoseLandmarks:(name,pose)=>{const c=surfaces[name]?.profile;if(!c)return {};return Object.fromEntries(mesh.regions[name].map(([k,x,y])=>[k,mesh.point(x,y,mesh.normalize(pose),c)]));},getMaterialLayers:name=>materialLayers[name]||{},getMaterialInfo:name=>Object.fromEntries(Object.entries(materialLayers[name]||{}).map(([k,c])=>[k,{center:[c.width/2,c.height/2],rotation:0,drawSize:[c.width,c.height],textureSize:[c.width,c.height],kind:'visible source partition'}])),getEdit,setEdit,setView:name=>{if(views[name]&&view!==name){view=name;sim.reset();revision++;}},setGuides:value=>{guides=!!value;sim.reset();revision++;},setSelected:id=>{selected=id;},setPhysics:o=>{physicsOptions={...physicsOptions,...o};sim.reset();revision++;},resetPhysics:()=>{sim.reset();revision++;},setQuality:value=>{if(['auto','high','low'].includes(value)){qualityMode=value;revision++;for(const s of Object.values(surfaces)){s.avg=0;s.slow=false;s.cache=null;}}},reset:()=>{edits[view]={};revision++;},exportConfig:()=>({version:2,offsets:JSON.parse(JSON.stringify(edits))})};
+  const api={render,views,setUpperConfig,getUpperConfig:()=>upper?window.YunhengRigEditor.copy(upper):null,getUpperGrid:()=>upperGrid,get ready(){return ready;},get failed(){return failed;},get view(){return view;},getNeutral:name=>neutral[name],setShowBones:on=>{showBones=!!on;},getSkeleton:name=>mesh.skeleton(name),getBonePose:(name,pose,motion)=>mesh.boneMatrices(name,pose,motion).joints,getPoseLandmarks:(name,pose)=>{const c=surfaces[name]?.profile;if(!c)return {};return Object.fromEntries(mesh.regions[name].map(([k,x,y])=>[k,mesh.point(x,y,mesh.normalize(pose),c)]));},getMaterialLayers:name=>materialLayers[name]||{},getMaterialInfo:name=>Object.fromEntries(Object.entries(materialLayers[name]||{}).map(([k,c])=>[k,{center:[c.width/2,c.height/2],rotation:0,drawSize:[c.width,c.height],textureSize:[c.width,c.height],kind:'visible source partition'}])),getEdit,setEdit,setView:name=>{if(views[name]&&view!==name){view=name;sim.reset();revision++;}},setGuides:value=>{guides=!!value;sim.reset();revision++;},setSelected:id=>{selected=id;},setPhysics:o=>{physicsOptions={...physicsOptions,...o};sim.reset();revision++;},resetPhysics:()=>{sim.reset();revision++;},setQuality:value=>{if(['auto','high','low'].includes(value)){qualityMode=value;revision++;for(const s of Object.values(surfaces)){s.avg=0;s.slow=false;s.cache=null;}}},reset:()=>{edits[view]={};revision++;},exportConfig:()=>({version:2,offsets:JSON.parse(JSON.stringify(edits))})};
   window.YunhengRig=api;
   document.addEventListener('DOMContentLoaded',()=>{
     const $=id=>document.getElementById(id),select=$('rigView'),part=$('rigPart'),x=$('rigX'),y=$('rigY'),visible=$('rigVisible'),status=$('rigStatus');

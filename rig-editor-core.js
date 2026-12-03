@@ -48,14 +48,22 @@ const createRigEditor=function editorCore(M){
  const weights=(c,i)=>c.weights[i]||autoWeights(c,i);
  function paint(c,id,x,y,radius,strength){if(!c.bones.some(b=>b.id===id))return 0;let n=0;radius=clamp(num(radius,35),5,150);strength=clamp(num(strength),-1,1);
   for(let i=0;i<c.vertices.length;i++){const v=c.vertices[i],d=Math.hypot(v[0]-x,v[1]-y);if(d>=radius)continue;const w={...weights(c,i)},old=w[id]||0,next=clamp(old+strength*(1-d/radius),0,1);if(Math.abs(next-old)<1e-7)continue;const rest=1-old;for(const k of Object.keys(w))if(k!==id)w[k]=rest>1e-8?w[k]*(1-next)/rest:0;if(rest<=1e-8&&next<1){const other=c.bones.find(b=>b.id!==id);if(!other)continue;w[other.id]=1-next;}w[id]=next;const sum=Object.values(w).reduce((a,b)=>a+b,0);c.weights[i]=Object.fromEntries(Object.entries(w).filter(([,v])=>v>1e-9).map(([k,v])=>[k,v/sum]));n++;}return n;}
- function matrices(c,state={},dynamic={}){const world={},skin={},joints={},angles={};const map=new Map(c.bones.map(b=>[b.id,b]));for(const b of order(c.bones)){
+ const storageKey='yunheng.upper.rig.v1';
+ function expression(state={}){const out={...state};for(const side of ['L','R']){const b=clamp(num(state['blink'+side]),0,1);out['blink'+side]=b;for(const axis of ['X','Y'])out['gaze'+axis+side]=clamp(num(state['gaze'+axis+side]),-1,1)*(1-b)**2;}out.jaw=clamp(num(state.jaw),0,1);out.round=clamp(num(state.round),0,1);out.wide=clamp(num(state.wide),0,1)*(1-out.round*.65);return out;}
+ function matrices(c,state={},dynamic={}){const world={},skin={},joints={},angles={};const map=new Map(c.bones.map(b=>[b.id,b])),ordered=order(c.bones);for(const b of ordered){
   const parent=map.get(b.parent),x=b.x-(parent?.x||0),y=b.y-(parent?.y||0);let dx=0,dy=0,drive=0;
   const v=k=>clamp(num(state[k]),-1,1);
   if(b.id==='head'){dx=18*v('yaw');dy=13*v('pitch');drive=12*v('roll');}
-  if(b.group==='face'){dx=b.z*5*v('yaw');dy=b.z*4*v('pitch');if(b.id.startsWith('lidUpper'))dy+=v('blink'+b.id.at(-1))*2;if(b.id.startsWith('lidLower'))dy-=v('blink'+b.id.at(-1));if(b.id.startsWith('iris')){dx+=v('gazeX'+b.id.at(-1))*2;dy+=v('gazeY'+b.id.at(-1))*2;}if(b.id==='jaw'||b.id==='lipLower')dy+=v('jaw')*2;if(b.id.startsWith('brow'))dy-=v('brow'+b.id.at(-1))*2;}
+  if(b.group==='face'){dx=b.z*5*v('yaw');dy=b.z*4*v('pitch');if(b.id.startsWith('lidUpper'))dy+=v('blink'+b.id.at(-1))*4.5;if(b.id.startsWith('lidLower'))dy-=v('blink'+b.id.at(-1))*2.5;if(b.id.startsWith('iris')){dx+=v('gazeX'+b.id.at(-1))*2;dy+=v('gazeY'+b.id.at(-1))*2;}if(b.id==='jaw'||b.id==='lipLower')dy+=v('jaw')*2;if(b.id.startsWith('lipCorner')){dx+=(b.id.endsWith('L')?1:-1)*(v('wide')*2-v('round')*2);dy-=v('smile')*1.5;}if(b.id.startsWith('brow'))dy-=v('brow'+b.id.at(-1))*2;}
   const angle=clamp(b.angle+drive+num(dynamic[b.id]),b.min,b.max);angles[b.id]=angle;
   const m=mul(parent?world[parent.id]:ident,rotation(x+dx,y+dy,angle*Math.PI/180));world[b.id]=m;skin[b.id]=mul(m,tr(-b.x,-b.y));joints[b.id]=pt(m,0,0);
- }return {world,skin,joints,angles};}
+ }
+ // Local paired joint constraints; propagate corrections through descendants.
+ function shift(id,dx,dy){for(const b of ordered){let p=b;while(p&&p.id!==id)p=map.get(p.parent);if(!p)continue;for(const m of [world[b.id],skin[b.id]]){m[4]+=dx;m[5]+=dy;}joints[b.id][0]+=dx;joints[b.id][1]+=dy;}}
+ function pair(a,b,parent,min,max){if(!joints[a]||!joints[b]||!world[parent]||map.get(a).parent!==parent||map.get(b).parent!==parent)return;const m=world[parent],n=Math.hypot(m[2],m[3])||1,ux=m[2]/n,uy=m[3]/n,g=(joints[b][0]-joints[a][0])*ux+(joints[b][1]-joints[a][1])*uy,d=clamp(g,min,max)-g;if(Math.abs(d)>1e-9){shift(a,-d*ux/2,-d*uy/2);shift(b,d*ux/2,d*uy/2);}}
+ for(const side of ['L','R'])pair('lidUpper'+side,'lidLower'+side,'eye'+side,1,16);
+ pair('lipUpper','lipLower','mouth',1,18);
+ return {world,skin,joints,angles};}
  function ik(c,id,target,steps=14){const map=new Map(c.bones.map(b=>[b.id,b])),end=map.get(id);if(!end||!target.every(Number.isFinite))return Infinity;const chain=[];let p=map.get(end.parent);while(p&&p.id!=='root'&&p.id!=='torso'&&chain.length<4){chain.push(p);p=map.get(p.parent);}for(let k=0;k<steps;k++){for(const b of chain){const j=matrices(c).joints,a=j[b.id],e=j[id];const diff=Math.atan2(target[1]-a[1],target[0]-a[0])-Math.atan2(e[1]-a[1],e[0]-a[0]);const d=Math.atan2(Math.sin(diff),Math.cos(diff))*180/Math.PI;b.angle=clamp(b.angle+d,b.min,b.max);}const e=matrices(c).joints[id];if(Math.hypot(e[0]-target[0],e[1]-target[1])<.5)break;}const e=matrices(c).joints[id];return Math.hypot(e[0]-target[0],e[1]-target[1]);}
  function moveVertex(c,i,x,y){const a=vertices[i];if(!a||!Number.isFinite(x)||!Number.isFinite(y)||Math.hypot(x-a[0],y-a[1])>45||x<0||x>W||y<0||y>H)return false;const old=c.vertices[i];c.vertices[i]=[x,y];if(!triangles.filter(t=>t.includes(i)).every(t=>cross(...t.map(j=>c.vertices[j]))>1)){c.vertices[i]=old;return false;}return true;}
  function grid(c,state={},dynamic={},palette=null){const m=matrices(c,state,dynamic),deformed=c.vertices.map(([x,y],i)=>{let X=0,Y=0;for(const [id,w] of Object.entries(palette?.[i]||weights(c,i))){const p=pt(m.skin[id]||ident,x,y);X+=w*p[0];Y+=w*p[1];}return [X,Y];});let factor=1;
@@ -63,6 +71,6 @@ const createRigEditor=function editorCore(M){
   return {vertices:c.vertices.map(([X,Y],i)=>({x:vertices[i][0],y:vertices[i][1],X,Y})),triangles,factor:0,joints:m.joints};
  }
  function spring(){const pos={},vel={};return {step(c,t,dt){dt=clamp(num(dt),0,.05);for(const b of c.bones){if(!c.physics||!b.physics.enabled){pos[b.id]=vel[b.id]=0;continue;}const p=b.physics,target=Math.sin(t*2+b.x*.01)*3+p.gravity;let x=pos[b.id]||0,v=vel[b.id]||0;v+=(p.stiffness*(target-x)-p.damping*v)*dt;x+=v*dt;pos[b.id]=clamp(x,-25,25);vel[b.id]=clamp(v,-180,180);}return {...pos};},reset(){for(const k of Object.keys(pos))delete pos[k];for(const k of Object.keys(vel))delete vel[k];}};}
- return {W,H,defaults,validate,copy,order,weights,paint,matrices,ik,moveVertex,grid,spring,vertices,triangles};
+ return {W,H,defaults,validate,copy,order,weights,paint,matrices,ik,moveVertex,grid,spring,vertices,triangles,storageKey,expression};
 };
 if(typeof module!=='undefined'&&module.exports)module.exports=createRigEditor(require('./head-mesh.js'));else window.YunhengRigEditor=createRigEditor(window.YunhengMesh);

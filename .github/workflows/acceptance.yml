@@ -1,7 +1,7 @@
 name: Skeletal rig acceptance
 on:
   push:
-    branches: [main, 'phase9/**', 'phase10/**', 'phase11/**', 'phase12/**', 'phase13/**', 'phase14/**', 'phase15/**']
+    branches: [main, 'phase9/**', 'phase10/**', 'phase11/**', 'phase12/**', 'phase13/**', 'phase14/**', 'phase15/**', 'phase16/**']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -42,6 +42,7 @@ jobs:
       - run: python tests/browser_smoke.py ${{ matrix.engine }}
       - run: python tests/visual_regression.py ${{ matrix.engine }}
       - run: python tests/rig_editor_browser.py ${{ matrix.engine }}
+      - run: python tests/upper_live_browser.py ${{ matrix.engine }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

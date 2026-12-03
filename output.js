@@ -4,7 +4,8 @@
  const $=id=>document.getElementById(id),P=window.YunhengLiveProtocol,client=window.YunhengLiveClient.create(),F=window.YunhengFace,FR=window.YunhengFaceRenderer,FX=window.YunhengFX,CB=window.YunhengCubism,R=window.YunhengRig;
  const canvas=$('avatar'),ctx=canvas.getContext('2d',{alpha:true}),back=$('fxBack'),front=$('fxFront'),cubism=$('cubismCanvas');
  let packet=null,frame=P.snapshot(),lastPoll=0,lastDraw=-Infinity,lastStatus=0,lastReport=0,lastBurst=0,clockStart=performance.now(),count=0,fps=0,avg=0,syncMs=0,slow=false,lastConfig='',lastExpression=null,loading=null,loadFailure='',attempted=false,closed=false,pollBusy=false,reportBusy=false;
- let current=P.zero(),lastFrame=0;
+ let current=P.zero(),lastFrame=0,appliedRig=0,rigLoading=false,rigError='',rigRetry=0;R.setUpperConfig?.(null);
+ function syncRig(s){if(!R.setUpperConfig)return;if(!s.rigId){if(appliedRig){R.setUpperConfig(null);appliedRig=0;}rigError='';return;}if(s.rigId===appliedRig||rigLoading||performance.now()<rigRetry)return;rigLoading=true;const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),5000);client.request('/api/rig',undefined,ac.signal).then(r=>{if(r.id===s.rigId&&r.config&&frame.rigId===r.id){R.setUpperConfig(r.config);appliedRig=r.id;rigError='';}}).catch(e=>{rigError='骨架同步失敗：'+e.message;rigRetry=performance.now()+2000;}).finally(()=>{clearTimeout(timer);rigLoading=false;});}
  function init(){for(const v of ['portrait','full']){const source=R.getNeutral(v);if(source)FR.init(v,source);}}
  document.addEventListener('yunheng-rig-ready',init);if(R.ready)init();
  function configure(s,b){
@@ -26,7 +27,7 @@
  function report(s,now,activeEngine){
   if(now-lastReport<500||reportBusy||!client.enabled)return;lastReport=now;reportBusy=true;
   const age=s.source==='camera'&&s.tracking&&s.sampleAt?Math.max(0,Date.now()-s.sampleAt):null;
-  const status=!P.fresh(packet,Date.now())?'等待控制台／訊號逾時':s.engine==='cubism'&&!s.shared?'本機匯入模型無法跨 OBS；請用共用模型':loading?'載入共用模型中':loadFailure||'同步中';
+  const status=!P.fresh(packet,Date.now())?'等待控制台／訊號逾時':s.engine==='cubism'&&!s.shared?'本機匯入模型無法跨 OBS；請用共用模型':loading?'載入共用模型中':loadFailure||rigError||(s.rigId!==appliedRig?'同步骨架中':'同步中');
   const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),1000);client.request('/api/stats',P.stats({fps,renderMs:avg,syncMs,sampleMs:age,engine:activeEngine,status}),ac.signal).catch(()=>{}).finally(()=>{clearTimeout(timer);reportBusy=false;});
  }
  function draw(now){
@@ -35,7 +36,7 @@
   if(now-lastPoll>=1000/b.sync){lastPoll=now;poll();}
   if(now-lastDraw<1000/b.fps-1){requestAnimationFrame(draw);return;}
   const dt=lastFrame?Math.min(100,now-lastFrame):16.7;lastFrame=now;lastDraw=now;frame=s;
-  const started=performance.now();configure(s,b);ensureModel(s);
+  const started=performance.now();configure(s,b);syncRig(s);ensureModel(s);
   if(P.fresh(packet,Date.now()))current=s.state;else current=F.step(current,s.state,dt,.8,1);
   if(s.burst>lastBurst){lastBurst=s.burst;if(Date.now()-s.burst<1450&&s.fx.mode==='battle')FX.burst(now);}
   if(CB.active&&s.expression!==lastExpression){lastExpression=s.expression;CB.expression(s.expression).catch(e=>{loadFailure='表情載入失敗：'+e.message;});}
