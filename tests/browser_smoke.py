@@ -99,7 +99,11 @@ try:
         a.locator("#naturalBlink").uncheck()
         a.locator("#livePreview").uncheck()
         a.locator("#voiceStart").click()
-        try:\n            a.wait_for_function("YunhengMicrophone.active",timeout=20000)\n        except Exception:\n            print("microphone status:",a.locator("#voiceStatus").inner_text(),flush=True)\n            raise
+        try:
+            a.wait_for_function("YunhengMicrophone.active",timeout=20000)
+        except Exception:
+            print("microphone status:",a.locator("#voiceStatus").inner_text(),flush=True)
+            raise
         a.wait_for_function("YunhengMicrophone.read(performance.now(),.005).level>.1",timeout=20000)
         a.locator("#voiceMode").select_option("voice")
         a.wait_for_function("""async token=>{const r=await fetch('/api/state',{headers:{'X-Studio-Token':token}});const p=(await r.json()).packet;return p&&p.snapshot.state.jaw>.15}""",arg=token,timeout=20000)
