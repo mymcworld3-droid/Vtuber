@@ -54,6 +54,7 @@
         materialLayers[name]=buildMaterials(name,rig,h,b);
         const layers=materialLayers[name],pixels=c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data;
         const materialDepth=mesh.materialField(pixels(layers.hairFront),pixels(layers.hairRearVisible),rig.width,rig.height,name==='full'?2:8,name==='full'?3:12);
+        if(name==='portrait'&&window.YunhengRigEditor){window.YunhengRigEditor.setMaterialField(materialDepth);if(upper)upperPalette=upper.vertices.map((_,i)=>window.YunhengRigEditor.weights(upper,i));}
         const uc=under.getContext('2d'),image=uc.createImageData(rig.width,rig.height);
         image.data.set(mesh.underpaint(bc.getImageData(0,0,b.width,b.height).data,hc.getImageData(0,0,h.width,h.height).data,b.width,b.height,profile));
         uc.putImageData(image,0,0);
@@ -89,14 +90,14 @@
     const E=window.YunhengRigEditor,s=surfaces.portrait,F=window.YunhengFaceRenderer;
     const q=qualityMode==='high'?1:qualityMode==='low'||s.slow?.5:.75;
     const channels={hairRoot:'hair',hairL1:'strandL',hairL2:'strandL',hairR1:'strandR',hairR2:'strandR',earring1:'earring',earring2:'earring',sleeveL:'sleeveL',armL:'sleeveL',sleeveR:'sleeveR',armR:'sleeveR',tailL1:'tailL',tailL2:'tailL',tailR1:'tailR',tailR2:'tailR'};
-    const dynamic=physicsOptions.enabled?upperSpring.step(upper,now/1000,upperLast?Math.min(.05,(now-upperLast)/1000):0):{};upperLast=now;
+    const dynamic=physicsOptions.enabled?upperSpring.step(upper,now/1000,upperLast?Math.min(.05,(now-upperLast)/1000):0):{};upperLast=now;dynamic.breath=upper.physics&&physicsOptions.enabled?motion.breath||0:0;
     if(physicsOptions.enabled&&upper.physics)for(const [id,k] of Object.entries(channels))dynamic[id]=(dynamic[id]||0)+(motion[k]||0)*(id.endsWith('2')?8:5);
     const clean=E.expression(state),key=face.signature(clean,revision+'|'+q+'|'+JSON.stringify(Object.entries(dynamic).map(([k,v])=>[k,Math.round(v*5)])));
     if(!upperCache||upperCache.revision!==revision||upperCache.q!==q||(upperCache.key!==key&&now-upperCache.at>=(q===.5?48:32))){
       const began=performance.now(),W=Math.ceil(E.W*q),H=Math.ceil(E.H*q);
       let v=upperCache?.q===q?upperCache:null;
       if(!v){const input=makeCanvas(W,H),output=makeCanvas(W,H),native=makeCanvas(E.W,E.H);v={input,output,native,ic:input.getContext('2d',{willReadFrequently:true}),oc:output.getContext('2d'),nc:native.getContext('2d'),q};v.frame=v.oc.createImageData(W,H);}
-      v.nc.clearRect(0,0,E.W,E.H);v.nc.drawImage(neutral.portrait,0,0);F.draw('portrait',v.nc,clean);v.ic.clearRect(0,0,W,H);v.ic.drawImage(v.native,0,0,W,H);
+      v.nc.clearRect(0,0,E.W,E.H);v.nc.drawImage(neutral.portrait,0,0);F.draw('portrait',v.nc,clean,{natural:true});v.ic.clearRect(0,0,W,H);v.ic.drawImage(v.native,0,0,W,H);
       upperGrid=E.grid(upper,clean,dynamic,upperPalette);const sx=W/E.W,sy=H/E.H,g={triangles:upperGrid.triangles,vertices:upperGrid.vertices.map(p=>({x:p.x*sx,y:p.y*sy,X:p.X*sx,Y:p.Y*sy}))};
       mesh.warp(v.ic.getImageData(0,0,W,H).data,v.frame.data,W,H,g);v.oc.putImageData(v.frame,0,0);
       const elapsed=performance.now()-began;s.avg=s.avg?s.avg*.85+elapsed*.15:elapsed;if(qualityMode==='auto'){if(s.avg>25)s.slow=true;else if(s.avg<10)s.slow=false;}

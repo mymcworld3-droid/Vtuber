@@ -123,6 +123,64 @@ const createYunhengFace=function faceFactory(){
   }
   return layers;
  }
+
+ // Natural portrait eyelids. A column-wise aperture is defined by the registered
+ // original eye polygon. The lid is a true coverage mask, not just compression.
+ function apertureSpan(g,x){
+   const hits=[];for(let i=0;i<g.ap.length;i++){const a=g.ap[i],b=g.ap[(i+1)%g.ap.length];if((a[0]<=x&&x<b[0])||(b[0]<=x&&x<a[0]))hits.push(a[1]+(x-a[0])*(b[1]-a[1])/(b[0]-a[0]));}
+   return hits.length>=2?[Math.min(...hits),Math.max(...hits)]:null;
+ }
+ function naturalEye(src,dst,w,h,g,p){
+   dst.fill(0);const blink=clamp(p.blink),closure=smooth(blink),open=1-closure;
+   const dx=clamp(p.x,-1,1)*w*.075,dy=clamp(p.y,-1,1)*h*.07;
+   const iris=g.iris,upper=new Float64Array(4),lower=new Float64Array(4),color=new Float64Array(4);
+   const coverage=new Uint8Array(w*h),hairMask=new Uint8Array(w*h);let visible=0,highlights=0;
+   const ellipse=(x,y)=>((x-iris[0])/iris[2])**2+((y-iris[1])/iris[3])**2;
+   function skin(x,y,dir,out){
+     // Select the first plausible original skin sample outside the eye and hair.
+     let best=-Infinity;for(let d=1;d<=8;d++){const yy=clamp(Math.round(y+dir*d),0,h-1),xx=clamp(Math.floor(x),0,w-1),i=(yy*w+xx)*4;
+       if(g.hair.some(poly=>inside(xx+.5,yy+.5,poly)))continue;
+       const score=src[i]+src[i+1]*.6-src[i+2]*.35-d*3;if(src[i+3]>230&&score>best){best=score;out.set(src.subarray(i,i+4));}}
+     if(best===-Infinity)sample(src,w,h,x-.5,clamp(y+dir*3,0,h-1),out,0);
+   }
+   for(let x=0;x<w;x++){
+     const X=x+.5,span=apertureSpan(g,X);if(!span)continue;
+     const [top,bottom]=span,center=top+.64*(bottom-top),lo=center+(top-center)*open,hi=center+(bottom-center)*open;
+     skin(X,top-2,-1,upper);skin(X,bottom+2,1,lower);
+     for(let y=0;y<h;y++){
+       const Y=y+.5,i=(y*w+x)*4,k=y*w+x,hair=g.hair.some(poly=>inside(X,Y,poly));
+       if(hair){hairMask[k]=1;continue;}
+       const edge=Math.max(top-Y,Y-bottom,0),feather=1-smooth(edge/3.2);if(feather<=0)continue;
+       // Interior eye pixels are only drawn within the shrinking aperture.
+       // A closed eye has exactly zero ocular coverage, including highlights.
+       const insideOpen=open>1e-5&&Y>=lo&&Y<=hi&&bottom-top>.25;
+       const t=smooth((Y-top)/Math.max(1,bottom-top));
+       for(let j=0;j<3;j++)color[j]=mix(upper[j],lower[j],t);
+       if(insideOpen){
+         const sy=top+(Y-lo)/Math.max(.0001,hi-lo)*(bottom-top),sx=X-dx,iy=sy-dy;
+         const sourceSpan=apertureSpan(g,sx),valid=sourceSpan&&iy>=sourceSpan[0]&&iy<=sourceSpan[1]&&!g.hair.some(poly=>inside(sx,iy,poly));
+         // Move original iris, pupil and reflected highlights together, clipped to eyelids.
+         if(valid&&ellipse(sx,iy)<=1){sample(src,w,h,sx-.5,iy-.5,color,0);if(color[0]>195&&color[1]>180&&color[2]>195)highlights++;}
+         else if(ellipse(X,sy)>1){sample(src,w,h,X-.5,sy-.5,color,0);}
+         else {const shade=1-.12*(1-t);color[0]=246*shade;color[1]=235*shade;color[2]=246*shade;}
+         coverage[k]=255;visible++;
+       }
+       // Upper lash follows the lid. At complete closure use one thin joined line.
+       const line=closure*smooth(1-Math.abs(Y-lo)/1.35);
+       if(line>0){const lash=[91,68,99];for(let j=0;j<3;j++)color[j]=mix(color[j],lash[j],line);}
+       const influence=insideOpen?Math.max(closure,Math.min(1,Math.hypot(dx,dy)/2)):closure;
+       const alpha=feather*influence;for(let j=0;j<3;j++)dst[i+j]=mix(src[i+j],color[j],alpha);
+       dst[i+3]=src[i+3]*feather;
+     }
+   }
+   return {coverage,hairMask,visible,highlights};
+ }
+ function naturalMouth(s){
+   const m=mouthShape(s),jaw=clamp(s.jaw),round=clamp(s.round);
+   // Jaw, not rounding alone, determines whether the lips actually separate.
+   const gap=14*smooth((jaw-.035)/.84)+3*round*smooth((jaw-.035)/.3);
+   return {width:Math.min(35,m.width*.91),gap,upper:-gap*.22,lower:gap*.78,left:m.left*.55,right:m.right*.55,alpha:m.alpha,closed:gap<.18};
+ }
  function splitPatch(src,w,h,split){const a=new Uint8ClampedArray(src.length),b=new Uint8ClampedArray(src.length);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;(split(x,y)?a:b).set(src.subarray(i,i+4),i);}return [a,b];}
  function quality(mode,slow){return mode==='high'?1:mode==='low'?.5:slow?.5:.75;}
  function scaledProfile(c,q){const n={...c};for(const k of ['cx','cy','rx','ry','neckTop','neckBottom','shift','pad','radius'])n[k]=c[k]*q;n.cols=Math.max(8,Math.round(c.cols*q));n.rows=Math.max(8,Math.round(c.rows*q));return n;}
@@ -135,7 +193,7 @@ const createYunhengFace=function faceFactory(){
   result[k].set(pixels.subarray(i,i+4),i);
  }return result;
  }
- return {keys,signed,zero,tracking,blend,preset,step,inverse,patch,eyeInverse,refinedPatch,eyeGeometry,eyeLayers,animatedEyeLayers,splitPatch,mouthShape,quality,scaledProfile,signature};
+ return {keys,signed,zero,tracking,blend,preset,step,inverse,patch,eyeInverse,refinedPatch,eyeGeometry,eyeLayers,naturalEye,naturalMouth,apertureSpan,animatedEyeLayers,splitPatch,mouthShape,quality,scaledProfile,signature};
 };
 const createYunhengFaceRenderer=function rendererFactory(F){
  const profiles={
@@ -157,20 +215,24 @@ const createYunhengFaceRenderer=function rendererFactory(F){
    c.drawImage(l.iris,dx,dy);c.drawImage(l.pupil,dx,dy);c.drawImage(l.hairOccluder,0,0);c.restore();
    return strength;
  }
- function part(ctx,p,params){const values=Object.values(params).filter(v=>typeof v==='number');if(values.every(v=>Math.abs(v)<.01))return;const key=JSON.stringify(params);if(key!==p.key){F.refinedPatch(p.src,p.image.data,p.w,p.h,p.geometry?{...params,x:0,y:0}:params);
+ function part(ctx,p,params){if(p.geometry&&params.natural){
+   const key=JSON.stringify(params);if(key!==p.key){p.naturalStats=F.naturalEye(p.src,p.image.data,p.w,p.h,p.geometry,params);p.o.putImageData(p.image,0,0);p.key=key;}
+   if(Math.abs(params.blink)+Math.abs(params.x)+Math.abs(params.y)<.005)return;
+   ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.drawImage(p.out,-p.w/2,-p.h/2);ctx.restore();return;
+ }const values=Object.values(params).filter(v=>typeof v==='number');if(values.every(v=>Math.abs(v)<.01))return;const key=JSON.stringify(params);if(key!==p.key){F.refinedPatch(p.src,p.image.data,p.w,p.h,p.geometry?{...params,x:0,y:0}:params);
  if(p.geometry){
   const pixels=p.image.data;for(let i=0;i<pixels.length;i+=4)if(p.hairPixels[i+3]){pixels[i]=p.src[i];pixels[i+1]=p.src[i+1];pixels[i+2]=p.src[i+2];}
   const parts=F.animatedEyeLayers(pixels,p.w,p.h,p.geometry,params.blink||0);p.o.clearRect(0,0,p.w,p.h);
   for(const [name,data] of Object.entries(parts)){const c=p.animated[name],x=c.getContext('2d'),im=x.createImageData(p.w,p.h);im.data.set(data);x.putImageData(im,0,0);p.o.drawImage(c,0,0);}
   if(Math.abs(params.x)+Math.abs(params.y)>.015){const a=gaze(p,params);p.o.save();p.o.globalAlpha=a*Math.min(1,Math.hypot(params.x,params.y)*1.5);p.o.drawImage(p.gaze,0,0);p.o.restore();}
  }else p.o.putImageData(p.image,0,0);p.key=key;}ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.drawImage(p.out,-p.w/2,-p.h/2);ctx.restore();}
- function mouth(ctx,view,s){
+ function mouth(ctx,view,s,natural=false){
    const m=F.mouthShape(s),p=sets[view].mouth;if(m.alpha<.015)return;
    const jaw=Math.max(0,Math.min(1,s.jaw||0)),round=Math.max(0,Math.min(1,s.round||0));
-   const w=Math.min(35,m.width*.91),h=Math.min(16,1.4+jaw*13+round*3),left=m.left*.55,right=m.right*.55;
+   const geometry=natural?F.naturalMouth(s):null,w=geometry?geometry.width:Math.min(35,m.width*.91),h=geometry?geometry.gap:Math.min(16,1.4+jaw*13+round*3),left=m.left*.55,right=m.right*.55;
    if(!p.layers)p.layers=Object.fromEntries(['upperLip','lowerLip','cavity','teeth','tongue'].map(k=>[k,create(p.w*2,p.h*2)]));
    function shape(c){c.beginPath();c.moveTo(-w,-left);c.quadraticCurveTo(0,-h*.22,w,-right);c.quadraticCurveTo(w*.62,h*.72,0,h);c.quadraticCurveTo(-w*.62,h*.72,-w,-left);c.closePath();}
-   const closed=jaw<.10&&round<.15;
+   const closed=geometry?geometry.closed:jaw<.10&&round<.15;
    for(const [name,layer] of Object.entries(p.layers)){const c=layer.getContext('2d');c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,layer.width,layer.height);c.save();c.translate(layer.width/2,layer.height/2);c.scale(2*p.q,2*p.q);
      if(name==='upperLip'){c.beginPath();c.moveTo(-w,-left);c.quadraticCurveTo(0,-h*.22,w,-right);c.strokeStyle=closed?'#69404a':'#8e555d';c.lineWidth=closed?1.6:.85;c.lineCap='round';c.stroke();}
      else if(!closed){
@@ -182,11 +244,12 @@ const createYunhengFaceRenderer=function rendererFactory(F){
    ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);ctx.globalAlpha*=m.alpha;ctx.drawImage(p.out,-p.w/2,-p.h/2);
    for(const name of ['cavity','teeth','tongue','upperLip','lowerLip'])ctx.drawImage(p.layers[name],-p.w/2,-p.h/2,p.w,p.h);ctx.restore();
  }
- function draw(view,ctx,s){const set=sets[view];if(!set)return;for(const p of set.brows)part(ctx,p,{kind:'brow',brow:s['brow'+p.side]||0});for(const p of set.eyes)part(ctx,p,{kind:'eye',blink:s['blink'+p.side]||0,x:s['gazeX'+p.side]||0,y:s['gazeY'+p.side]||0});mouth(ctx,view,s);}
+ function draw(view,ctx,s,options={}){const set=sets[view];if(!set)return;const natural=view==='portrait'&&options.natural===true;for(const p of set.brows)part(ctx,p,{kind:'brow',brow:s['brow'+p.side]||0});for(const p of set.eyes)part(ctx,p,{kind:'eye',blink:s['blink'+p.side]||0,x:s['gazeX'+p.side]||0,y:s['gazeY'+p.side]||0,natural});mouth(ctx,view,s,natural);}
  function getLayers(view){const s=sets[view];if(!s)return {};const out={};for(const p of s.eyes){for(const [k,c] of Object.entries(p.layers))out['eye'+p.side+'_'+k]=c;for(const [k,c] of Object.entries(p.animated))out['eye'+p.side+'_animated_'+k]=c;}for(const p of s.brows)out['brow'+p.side]=texture(p.w,p.h,p.src);out.mouth_skin=s.mouth.out;for(const [k,c] of Object.entries(s.mouth.layers||{}))out['mouth_'+k]=c;return out;}
  function getLayerInfo(view){const s=sets[view];if(!s)return {};const out={};function add(name,p,c,kind){out[name]={center:[p.x,p.y],rotation:p.a,drawSize:[p.w,p.h],textureSize:[c.width,c.height],kind};}
  for(const p of s.eyes){for(const [k,c] of Object.entries(p.layers))add('eye'+p.side+'_'+k,p,c,'source');for(const [k,c] of Object.entries(p.animated))add('eye'+p.side+'_animated_'+k,p,c,'animated');}
  for(const p of s.brows)add('brow'+p.side,p,{width:p.w,height:p.h},'source');add('mouth_skin',s.mouth,s.mouth.out,'reconstructed');for(const [k,c] of Object.entries(s.mouth.layers||{}))add('mouth_'+k,s.mouth,c,'animated');return out;}
- return {init,draw,getLayers,getLayerInfo};
+ function getNaturalStats(view){const s=sets[view];if(!s)return {};return Object.fromEntries(s.eyes.map(p=>[p.side,p.naturalStats?{visible:p.naturalStats.visible,highlights:p.naturalStats.highlights,hairPixels:p.naturalStats.hairMask.reduce((a,b)=>a+b,0)}:null]));}
+ return {init,draw,getLayers,getLayerInfo,getNaturalStats};
 };
 if(typeof module!=='undefined'&&module.exports)module.exports=createYunhengFace();else{window.YunhengFace=createYunhengFace();window.YunhengFaceRenderer=createYunhengFaceRenderer(window.YunhengFace);}

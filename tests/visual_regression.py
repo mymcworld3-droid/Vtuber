@@ -207,6 +207,39 @@ try:
             assert difference(plain,overlay)>100,"bone overlay missing"
             assert difference(plain,render(view,pose))==0,"preview overlay leaked"
         print("PASS skeletal rig: 31/35 bones, visible overlay and clean output")
+        # Natural portrait production path (not the legacy renderer above).
+        page.evaluate("YunhengRig.setView('portrait');YunhengRig.setUpperConfig(null)")
+        pose_set=[("rest",{}),("closed",{"blinkL":1,"blinkR":1}),("wink",{"blinkL":1}),("look",{"gazeXL":.85,"gazeXR":.85,"gazeYL":-.4,"gazeYR":-.4}),("smile",{"smile":.8,"smileL":1,"smileR":.5}),("closed_round",{"round":.9}),("open",{"jaw":.9}),("turn",{"yaw":.8,"pitch":-.35,"roll":.4,"jaw":.5,"smile":.5})]
+        montage=Image.new("RGB",(4*180,2*200),(26,33,46));labels=ImageDraw.Draw(montage)
+        for i,(name,pose) in enumerate(pose_set):
+            page.evaluate("YunhengRig.setUpperConfig(null)")
+            im=render("portrait",pose)
+            assert im.getchannel("A").getextrema()==(0,255)
+            assert im.getpixel((340,310))[3]>240,name+" face alpha gap"
+            im.save(OUT/("natural-"+name+".png"))
+            crop=im.crop((180,165,465,445));crop.thumbnail((180,175));x=i%4*180;y=i//4*200
+            montage.paste(crop,(x+(180-crop.width)//2,y),crop);labels.text((x+6,y+180),name,fill="white")
+            if name in ("closed","wink","look"):
+                stats=page.evaluate("YunhengFaceRenderer.getNaturalStats('portrait')")
+                if name=="closed":assert all(stats[k]["visible"]==0 and stats[k]["highlights"]==0 for k in ["L","R"]),stats
+                if name=="wink":assert stats["L"]["visible"]==0,stats
+                if name=="look":assert all(stats[k]["visible"]>100 for k in ["L","R"]),stats
+            if name=="closed_round":
+                cavity=page.evaluate("""()=>{const c=YunhengFaceRenderer.getLayers('portrait').mouth_cavity;return Array.from(c.getContext('2d').getImageData(0,0,c.width,c.height).data).some((v,i)=>i%4===3&&v>0)}""")
+                assert not cavity,"round lips without jaw opening must not expose cavity"
+        montage.save(OUT/"natural-contact-sheet.png")
+        buf=io.BytesIO();montage.resize((600,333)).save(buf,format="JPEG",quality=80)
+        enc=base64.b64encode(buf.getvalue()).decode()
+        for i in range(0,len(enc),1800):print("NATURAL_CHUNK "+enc[i:i+1800])
+        frames=[]
+        for i in range(19):
+            t=i/18;blink=1-abs(2*t-1)
+            page.evaluate("YunhengRig.setUpperConfig(null)")
+            im=render("portrait",{"blinkL":blink,"blinkR":blink,"jaw":.55*(1-blink),"smile":.5,"yaw":.3*(2*t-1)})
+            frames.append(im.crop((180,165,465,445)))
+        frames[0].save(OUT/"natural-expression.gif",save_all=True,append_images=frames[1:],duration=65,loop=0,disposal=2)
+        assert difference(frames[0],frames[9])>100
+        print("PASS phase 17: natural production eye masks, closed lips, 8 screenshots and 19 animation frames")
         assert not errors,errors
         browser.close()
         print(f"PASS {kind}: 12 real screenshots, 15 animated frames, independent local features, alpha and facial region checks")
