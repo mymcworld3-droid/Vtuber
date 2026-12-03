@@ -3,7 +3,7 @@
  'use strict';
  const $=id=>document.getElementById(id),P=window.YunhengLiveProtocol,client=window.YunhengLiveClient.create(),F=window.YunhengFace,FR=window.YunhengFaceRenderer,FX=window.YunhengFX,CB=window.YunhengCubism,R=window.YunhengRig;
  const canvas=$('avatar'),ctx=canvas.getContext('2d',{alpha:true}),back=$('fxBack'),front=$('fxFront'),cubism=$('cubismCanvas');
- let packet=null,frame=P.snapshot(),lastPoll=0,lastDraw=-Infinity,lastStatus=0,lastReport=0,lastBurst=0,clockStart=performance.now(),count=0,fps=0,avg=0,syncMs=0,slow=false,lastConfig='',lastExpression='',loading=null,loadFailure='',attempted=false,closed=false,pollBusy=false,reportBusy=false;
+ let packet=null,frame=P.snapshot(),lastPoll=0,lastDraw=-Infinity,lastStatus=0,lastReport=0,lastBurst=0,clockStart=performance.now(),count=0,fps=0,avg=0,syncMs=0,slow=false,lastConfig='',lastExpression=null,loading=null,loadFailure='',attempted=false,closed=false,pollBusy=false,reportBusy=false;
  let current=P.zero(),lastFrame=0;
  function init(){for(const v of ['portrait','full']){const source=R.getNeutral(v);if(source)FR.init(v,source);}}
  document.addEventListener('yunheng-rig-ready',init);if(R.ready)init();
@@ -13,11 +13,11 @@
  }
  function ensureModel(s){
   const wanted=s.engine==='cubism'&&s.shared;
-  if(!wanted){if(loading){loading.abort();loading=null;CB.unload();}CB.visible(false);attempted=false;loadFailure='';return;}
-  if(CB.loaded){if(!CB.active&&!loadFailure)CB.visible(true);return;}
+  if(!wanted){if(loading){loading.abort();loading=null;CB.unload();}if(CB.active)CB.visible(false);attempted=false;loadFailure='';return;}
+  if(CB.loaded){if(!CB.active&&!attempted){attempted=true;loadFailure='';CB.visible(true);}return;}
   if(attempted||loading)return;
   attempted=true;const ac=new AbortController();loading=ac;loadFailure='';
-  client.sharedFiles(ac.signal).then(files=>{if(ac.signal.aborted)throw Error('已取消');return CB.load(files,cubism,msg=>{if(!ac.signal.aborted)loadFailure=msg;});}).then(()=>{if(!ac.signal.aborted){loadFailure='';lastExpression='';}}).catch(e=>{if(!ac.signal.aborted)loadFailure='Cubism：'+e.message;}).finally(()=>{if(loading===ac)loading=null;});
+  client.sharedFiles(ac.signal).then(files=>{if(ac.signal.aborted)throw Error('已取消');return CB.load(files,cubism,msg=>{if(!ac.signal.aborted)loadFailure=msg;});}).then(()=>{if(!ac.signal.aborted){loadFailure='';lastExpression=null;}}).catch(e=>{if(!ac.signal.aborted)loadFailure='Cubism：'+e.message;}).finally(()=>{if(loading===ac)loading=null;});
  }
  async function poll(){
   if(closed||pollBusy||!client.enabled)return;pollBusy=true;const began=performance.now(),ac=new AbortController(),timer=setTimeout(()=>ac.abort(),800);
@@ -30,7 +30,7 @@
   const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),1000);client.request('/api/stats',P.stats({fps,renderMs:avg,syncMs,sampleMs:age,engine:activeEngine,status}),ac.signal).catch(()=>{}).finally(()=>{clearTimeout(timer);reportBusy=false;});
  }
  function draw(now){
-  const s=P.fresh(packet,Date.now())?packet.snapshot:P.snapshot({view:frame.view,quality:frame.quality,performance:frame.performance,physics:{enabled:false},fx:{mode:'daily'}});
+  const s=P.fresh(packet,Date.now())?packet.snapshot:P.snapshot({...frame,state:P.zero(),source:'idle',tracking:false,sampleAt:0,burst:0,expression:'',physics:{...frame.physics,enabled:false},fx:{...frame.fx,mode:'daily'}});
   const w=innerWidth,h=innerHeight,b=P.budget(s.performance,w,slow);
   if(now-lastPoll>=1000/b.sync){lastPoll=now;poll();}
   if(now-lastDraw<1000/b.fps-1){requestAnimationFrame(draw);return;}
@@ -38,12 +38,13 @@
   const started=performance.now();configure(s,b);ensureModel(s);
   if(P.fresh(packet,Date.now()))current=s.state;else current=F.step(current,s.state,dt,.8,1);
   if(s.burst>lastBurst){lastBurst=s.burst;if(Date.now()-s.burst<1450&&s.fx.mode==='battle')FX.burst(now);}
-  if(CB.active&&s.expression!==lastExpression){lastExpression=s.expression;CB.expression(s.expression).catch(()=>{});}
+  if(CB.active&&s.expression!==lastExpression){lastExpression=s.expression;CB.expression(s.expression).catch(e=>{loadFailure='表情載入失敗：'+e.message;});}
   const d=Math.min(devicePixelRatio||1,b.dpr),W=Math.max(1,Math.round(w*d)),H=Math.max(1,Math.round(h*d));
   if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H;}
   ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,w,h);
   FX.tick(now,w,h,CB.active?'full':s.view,back,front,d);
   const cb=CB.active&&CB.draw(now,w,h,current,d);canvas.style.visibility=cb?'hidden':'visible';
+  if(!cb&&!CB.active&&s.engine==='cubism'&&s.shared&&CB.loaded&&attempted&&!loadFailure)loadFailure='Cubism 渲染中斷，已回退雲珩；切換引擎後重試';
   if(!cb)R.render(ctx,w,h,current,(v,c)=>FR.draw(v,c,current),(c,v,source,t)=>FX.attached(c,v,source,t));
   const elapsed=performance.now()-started;avg=avg?avg*.9+elapsed*.1:elapsed;
   if(avg>26)slow=true;else if(avg<12)slow=false;

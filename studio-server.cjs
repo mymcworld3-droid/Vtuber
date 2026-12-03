@@ -8,7 +8,8 @@ function modelCatalog(manifest){
  if(!manifest)return null;
  const root=fs.realpathSync(path.dirname(path.resolve(manifest))),name=path.basename(manifest);Cubism.relative(name);
  if(!name.endsWith('.model3.json'))throw Error('Specify a .model3.json file');
- const refs=[name,...Cubism.references(JSON.parse(fs.readFileSync(manifest,'utf8')))];let total=0;
+ const manifestPath=fs.realpathSync(path.resolve(manifest));if(!manifestPath.startsWith(root+path.sep)||fs.statSync(manifestPath).size>2*1024*1024)throw Error('Invalid manifest location or size');
+ const refs=[name,...Cubism.references(JSON.parse(fs.readFileSync(manifestPath,'utf8')))];let total=0;
  const files=refs.map((ref,i)=>{const file=fs.realpathSync(path.join(root,ref));if(!file.startsWith(root+path.sep))throw Error('Model resource escapes folder');const st=fs.statSync(file);if(!st.isFile()||st.size>64*1024*1024||(i===0&&st.size>2*1024*1024)||(total+=st.size)>180*1024*1024)throw Error('Model resource size limit');return {ref,file,size:st.size};});
  return {name,files};
 }
@@ -17,14 +18,14 @@ function createServer({port=8765,token=crypto.randomBytes(24).toString('hex'),ma
  const relay=P.relay(),catalog=modelCatalog(manifest),hosts=new Set(['127.0.0.1:'+port,'localhost:'+port]);
  function json(res,status,value){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(value));}
  function file(res,name){const st=fs.statSync(name);if(!st.isFile())return json(res,404,{error:'not found'});res.writeHead(200,{'Content-Type':mime[path.extname(name)]||'application/octet-stream','Content-Length':st.size,'Cache-Control':'no-store'});const stream=fs.createReadStream(name);stream.on('error',()=>res.destroy());res.on('close',()=>stream.destroy());stream.pipe(res);}
- function validToken(x){return typeof x==='string'&&x.length===token.length&&crypto.timingSafeEqual(Buffer.from(x),Buffer.from(token));}
+ function validToken(x){return typeof x==='string'&&/^[a-f0-9]{48}$/.test(x)&&crypto.timingSafeEqual(Buffer.from(x),Buffer.from(token));}
  async function body(req){let size=0,parts=[];for await(const c of req){size+=c.length;if(size>16384)throw Error('body too large');parts.push(c);}const x=JSON.parse(Buffer.concat(parts).toString('utf8'));if(!x||typeof x!=='object'||Array.isArray(x))throw Error('invalid object');return x;}
  const server=http.createServer(async(req,res)=>{
-  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Cross-Origin-Resource-Policy','same-origin');
+  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Cross-Origin-Resource-Policy','same-origin');res.setHeader('X-Frame-Options','DENY');res.setHeader('Permissions-Policy','camera=(self), microphone=(), geolocation=()');
   if(!hosts.has(req.headers.host))return json(res,403,{error:'loopback host required'});
   if(req.headers.origin&&req.headers.origin!=='http://'+req.headers.host)return json(res,403,{error:'origin denied'});
-  const u=new URL(req.url,'http://'+req.headers.host),p=u.pathname,now=clock();
   try{
+   const u=new URL(req.url,'http://'+req.headers.host),p=u.pathname,now=clock();
    if(p.startsWith('/api/')){
     if(!validToken(req.headers['x-studio-token']))return json(res,401,{error:'token required'});
     if(req.method==='POST'&&req.headers.origin!=='http://'+req.headers.host)return json(res,403,{error:'origin required'});
@@ -36,7 +37,7 @@ function createServer({port=8765,token=crypto.randomBytes(24).toString('hex'),ma
     return json(res,404,{error:'unknown API'});
    }
    if(req.method!=='GET')return json(res,405,{error:'GET only'});
-   const name=p==='/'?'index.html':p.slice(1);if(!staticFiles.has(name))return json(res,404,{error:'not found'});return file(res,path.join(root,name));
+   const name=p==='/'?'index.html':p.slice(1);if(!staticFiles.has(name))return json(res,404,{error:'not found'});const base=fs.realpathSync(root),target=fs.realpathSync(path.join(base,name));if(!target.startsWith(base+path.sep))return json(res,403,{error:'file outside root'});return file(res,target);
   }catch(e){if(!res.headersSent)json(res,e.code==='ENOENT'?404:400,{error:e.code==='ENOENT'?'not found':'request failed'});else res.destroy();}
  });
  server.requestTimeout=10000;server.headersTimeout=5000;return {server,token,port};

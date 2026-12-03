@@ -1,0 +1,42 @@
+name: Stage 9 acceptance
+on:
+  push:
+    branches: [main, 'phase9/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/*.test.cjs
+      - run: node scripts/build-static.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yunheng-static
+          path: dist/
+          include-hidden-files: true
+  browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install playwright==1.51.0 pillow==11.1.0
+      - run: python -m playwright install --with-deps ${{ matrix.engine }}
+      - run: python tests/browser_smoke.py ${{ matrix.engine }}

@@ -66,7 +66,7 @@ const createCubismRuntime=function runtimeFactory(C,env){
   return scriptPromise;
  }
  function configure(o){Object.assign(options,o);}
- function visible(on){active=!!on&&!!model;if(canvas)canvas.style.visibility=active?'visible':'hidden';last=null;return active;}
+ function visible(on){const next=!!on&&!!model;if(next!==active)last=null;active=next;if(canvas)canvas.style.visibility=active?'visible':'hidden';return active;}
  function releaseModel(m){if(!m)return;try{if(m.parent)m.parent.removeChild(m);if(m.internalModel)m.destroy({children:true,texture:true,baseTexture:true});else{m.autoUpdate=false;for(const t of m.textures||[])t.destroy(true);}}catch(e){console.warn('Cubism cleanup',e);}}
  function unload(){generation++;loading=false;visible(false);releaseModel(model);model=null;for(const u of resources)U.revokeObjectURL(u);resources=[];info=null;if(app){try{app.destroy(false,{children:true,texture:true,baseTexture:true});}catch(e){console.warn(e);}app=null;}if(canvas&&contextHandler)canvas.removeEventListener('webglcontextlost',contextHandler);contextHandler=null;lastW=lastH=lastD=0;}
  async function load(files,target,onStatus=()=>{}){
@@ -97,7 +97,7 @@ const createCubismRuntime=function runtimeFactory(C,env){
  function draw(now,w,h,s,dpr=1){
   if(!active||!app||!model)return false;state=s||{};if(w<=0||h<=0)return true;
   const d=Math.min(dpr||1,options.quality==='low'||w<540?1:options.quality==='high'?2:1.5),dt=last===null||now-last>250?0:Math.max(0,Math.min(now-last,66));
-  if(last!==null&&dt<1000/(options.quality==='low'?30:60)-1&&w===lastW&&h===lastH&&d===lastD)return true;last=now;
+  if(last!==null&&now>=last&&now-last<=250&&dt<1000/(options.quality==='low'?30:60)-1&&w===lastW&&h===lastH&&d===lastD)return true;last=now;
   try{if(w!==lastW||h!==lastH||d!==lastD){app.renderer.resolution=d;app.renderer.resize(w,h);lastW=w;lastH=h;lastD=d;}
    const q=Math.min(w*.93/baseW,h*.94/baseH)*Math.max(.5,Math.min(2,options.zoom||1));model.anchor.set(.5,.5);model.scale.set(q);model.position.set(w/2,h/2);model.update(dt);app.render();return true;
   }catch(e){visible(false);status('Cubism 渲染失敗，已切回雲珩：'+e.message);return false;}

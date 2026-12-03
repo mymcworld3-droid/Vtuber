@@ -75,3 +75,9 @@
 測試：`node --test tests/*.test.cjs`。第 8 階段 17 個協定斷言與實際本機 HTTP relay 測試（不含正式模型資源，無 SDK），另重跑第 3–7 階段 7 組核心與模擬測試函式。瀏覽器整合僅做接線及語法檢查，未在 OBS 或實體鏡頭驗收。HTTP 測試使用 18765 port，請保持該 port 可用。
 
 另以模擬 DOM／模型引擎執行輸出頁動畫流程，驗證手機畫質、爆發去重、共用模型切換與私人模型回退；不是實際 WebGL／OBS 驗收。
+
+## 第九階段：驗收與發行設定
+
+本機直播仍使用 `node studio-server.cjs`；不要把本機 relay 改綁公網。靜態展示可執行 `node scripts/build-static.cjs`，只發布 dist 內的白名單檔案至 HTTPS 靜態站。CI 產出可下載的靜態 artifact，並不自動部署。公開展示不包含本機 relay、SDK 或外部模型；OBS 跨程序同步需在直播電腦使用本機伺服器。正式 Cubism 授權仍須另外確認。
+
+驗收：`node --test tests/*.test.cjs`；安裝 `pip install playwright==1.51.0 pillow==11.1.0` 後，執行 `python -m playwright install chromium webkit`、`python tests/browser_smoke.py chromium`、`python tests/browser_smoke.py webkit`。瀏覽器驗收檢查實際 Canvas 與 PNG alpha、行動版寬度、雙頁狀態同步、特效模式和快捷鍵。WebKit 不等於實際 Safari；尚需在真實攝影機、OBS CEF、Safari/iOS、Android 與合法 Cubism Core/模型上人工驗收。無法以模擬結果代替真實設備效能。CI 未全數通過前不得更新主分支。
